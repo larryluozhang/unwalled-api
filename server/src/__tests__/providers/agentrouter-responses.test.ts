@@ -30,14 +30,16 @@ describe('responses-upstream gating', () => {
     expect(usesResponsesUpstream('https://agentrouter.org/v1', 'openrouter', 'gpt-6-astra')).toBe(false);
   });
 
-  it('routes the built-in agentrouter platform regardless of base URL', () => {
+  it('routes the built-in agentrouter platform regardless of base URL or model id', () => {
     // che.24: platform === 'agentrouter' alone is sufficient (fixed base URL).
     expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gpt-6-astra')).toBe(true);
     expect(usesResponsesUpstream('', 'agentrouter', 'gpt-6-astra')).toBe(true);
     expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gpt-5.6-sol')).toBe(true);
     expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gpt-6.1-sol')).toBe(true);
-    // other model ids on the platform keep the chat path
-    expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gemini-3-pro')).toBe(false);
+    // che.40: the whole platform is Responses-only and its roster rotates, so
+    // the wire is decided by platform — unknown/new ids ride /responses too.
+    expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gemini-3-pro')).toBe(true);
+    expect(usesResponsesUpstream('https://agentrouter.org/v1', 'agentrouter', 'gpt-6.2-sol')).toBe(true);
   });
 });
 
@@ -302,22 +304,22 @@ describe('built-in agentrouter platform (che.24)', () => {
       .toEqual({ platform: 'agentrouter', model: 'gpt-6-astra' });
   });
 
-  it('keeps non-responses models on the chat path for the built-in platform', async () => {
+  it('rides /responses for ANY id on the built-in platform (che.40: platform decides the wire)', async () => {
     let url = '';
     vi.spyOn(global, 'fetch').mockImplementation(async (u) => {
       url = u as string;
       return {
         ok: true,
         json: () => Promise.resolve({
-          id: 'c', object: 'chat.completion', created: 1, model: 'gemini-3-pro',
-          choices: [{ index: 0, message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          id: 'r', status: 'completed', model: 'gemini-3-pro', created_at: 1,
+          output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hi' }] }],
+          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
         }),
       } as any;
     });
     const out = await (getProvider('agentrouter') as OpenAICompatProvider)
       .chatCompletion('k', [{ role: 'user', content: 'x' }], 'gemini-3-pro');
-    expect(url).toBe('https://agentrouter.org/v1/chat/completions');
+    expect(url).toBe('https://agentrouter.org/v1/responses');
     expect(out.choices[0].message.content).toBe('hi');
   });
 

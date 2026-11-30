@@ -40,10 +40,14 @@ export function isAgentRouterEndpoint(baseUrl: string): boolean {
 }
 
 /** Models served ONLY through the upstream Responses API (chat/completions is
- * a hard 400: "模型 … 不支持 /v1/chat/completions 接口，请改用 /v1/responses",
- * verified live 2026-11-15 for all three ids in AgentRouter's /models
- * catalog). Gated on BOTH the host and the model id so no other platform's
- * identically-named model is affected. */
+ * a hard 400: "模型 … 不支持 /v1/chat/completions 接口，请改用 /v1/responses").
+ * AgentRouter's whole catalog is Responses-only, so for the built-in platform
+ * the wire is decided by PLATFORM (see usesResponsesUpstream) and this set no
+ * longer gates it — it remains only for the custom-endpoint path, where an
+ * operator can point arbitrary model ids at the AgentRouter host and an
+ * untested id must not silently switch wires. The ids below are the last
+ * roster verified live (2026-11-15); the platform rotates its roster, so treat
+ * this as a historical snapshot, not a source of truth. */
 export const AGENTROUTER_RESPONSES_ONLY_MODELS = new Set(['gpt-6-astra', 'gpt-5.6-sol', 'gpt-6.1-sol']);
 
 /** The built-in 'agentrouter' platform's fixed upstream base URL. */
@@ -60,13 +64,17 @@ export function agentRouterUserAgent(): string {
     ?? AGENTROUTER_DEFAULT_UA;
 }
 
-/** che.24: the built-in 'agentrouter' platform has a fixed base URL, so the
- *  platform check alone is sufficient there; the custom path still requires the
- *  endpoint host to actually be AgentRouter before switching wires. */
+/** che.24: the built-in 'agentrouter' platform has a fixed base URL and its
+ *  whole catalog is Responses-only (chat/completions is a hard upstream 400),
+ *  so the platform check alone decides the wire there — gating on a per-model
+ *  id set would strand every roster rotation (the platform renamed its entire
+ *  lineup overnight, 2026-11-28). The custom path still requires BOTH the
+ *  AgentRouter host AND a known id before switching wires. */
 export function usesResponsesUpstream(baseUrl: string, platform: string, modelId: string): boolean {
-  if (!AGENTROUTER_RESPONSES_ONLY_MODELS.has(modelId)) return false;
-  return platform === 'agentrouter'
-    || (platform === 'custom' && isAgentRouterEndpoint(baseUrl));
+  if (platform === 'agentrouter') return true;
+  return platform === 'custom'
+    && isAgentRouterEndpoint(baseUrl)
+    && AGENTROUTER_RESPONSES_ONLY_MODELS.has(modelId);
 }
 
 // ── Request building ─────────────────────────────────────────────────────

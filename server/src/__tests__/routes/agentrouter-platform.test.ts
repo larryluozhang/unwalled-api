@@ -160,12 +160,12 @@ describe('AgentRouter built-in platform (che.24)', () => {
 
     const { status, body } = await post(app, AR_DISCOVER, {});
     expect(status).toBe(200);
-    expect(body.discovered).toBe(2);
-    expect(body.added).toBe(2);
+    // che.40: no per-id filter — the upstream catalog is the whole roster and
+    // every id it serves is Responses-capable, so all three register.
+    expect(body.discovered).toBe(3);
+    expect(body.added).toBe(3);
     expect(body.alreadyRegistered).toBe(0);
-    // The flagship is first in the registered list (responses-only ids lead).
-    expect(body.models[0].id).toBe('gpt-6-astra');
-    expect(body.models.map((m: any) => m.id)).toContain('gpt-5.6-sol');
+    expect(body.models.map((m: any) => m.id)).toEqual(['gemini-3-pro', 'gpt-5.6-sol', 'gpt-6-astra']);
 
     // The UA is the discovery gate — AgentRouter 401s non-claude-cli UAs.
     expect(mock).toHaveBeenCalledTimes(1);
@@ -176,7 +176,7 @@ describe('AgentRouter built-in platform (che.24)', () => {
 
     const db = getDb();
     const rows = db.prepare("SELECT model_id, display_name, enabled, source, key_id, platform FROM models WHERE platform = 'agentrouter' ORDER BY model_id").all() as any[];
-    expect(rows.map(r => r.model_id).sort()).toEqual(['gpt-5.6-sol', 'gpt-6-astra']);
+    expect(rows.map(r => r.model_id).sort()).toEqual(['gemini-3-pro', 'gpt-5.6-sol', 'gpt-6-astra']);
     for (const r of rows) {
       expect(r.source).toBe('model_discovery');
       expect(r.enabled).toBe(1);
@@ -187,7 +187,7 @@ describe('AgentRouter built-in platform (che.24)', () => {
       SELECT f.enabled FROM fallback_config f JOIN models m ON m.id = f.model_db_id
        WHERE m.platform = 'agentrouter'
     `).all() as { enabled: number }[];
-    expect(inChain).toHaveLength(2);
+    expect(inChain).toHaveLength(3);
     expect(inChain.every(row => row.enabled === 0)).toBe(true);
   });
 
@@ -208,6 +208,56 @@ describe('AgentRouter built-in platform (che.24)', () => {
     const rows = db.prepare("SELECT model_id, enabled FROM models WHERE platform = 'agentrouter'").all() as any[];
     expect(rows).toHaveLength(2);
     expect(rows.find(r => r.model_id === 'gpt-6-astra')!.enabled).toBe(0);
+  });
+
+  it('auto-disables vanished roster ids and restores them on reappearance (che.40)', async () => {
+    stubAgentRouter({ data: [] });
+    await post(app, ADD_KEY, { platform: 'agentrouter', key: 'sk-ar-test-key' });
+    const db = getDb();
+
+    stubAgentRouter({ data: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-5.6-sol' }] });
+    const first = await post(app, AR_DISCOVER, {});
+    expect(first.body.added).toBe(2);
+
+    // Roster rotation: gpt-5.6-sol vanishes, gpt-6.2-sol appears.
+    stubAgentRouter({ data: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-6.2-sol' }] });
+    const second = await post(app, AR_DISCOVER, {});
+    expect(second.body.added).toBe(1);
+    expect(second.body.disabled).toBe(1);
+    const after = db.prepare("SELECT model_id, enabled FROM models WHERE platform = 'agentrouter' ORDER BY model_id").all() as any[];
+    expect(after).toEqual([
+      { model_id: 'gpt-5.6-sol', enabled: 0 },
+      { model_id: 'gpt-6.1-sol', enabled: 1 },
+      { model_id: 'gpt-6.2-sol', enabled: 1 },
+    ]);
+
+    // gpt-5.6-sol comes back → the sync restores what it disabled itself.
+    stubAgentRouter({ data: [{ id: 'gpt-5.6-sol' }, { id: 'gpt-6.1-sol' }, { id: 'gpt-6.2-sol' }] });
+    const third = await post(app, AR_DISCOVER, {});
+    expect(third.body.restored).toBe(1);
+    const back = db.prepare("SELECT enabled FROM models WHERE platform = 'agentrouter' AND model_id = 'gpt-5.6-sol'").get() as any;
+    expect(back.enabled).toBe(1);
+  });
+
+  it('never re-enables a model the operator disabled by hand (che.40)', async () => {
+    stubAgentRouter({ data: [] });
+    await post(app, ADD_KEY, { platform: 'agentrouter', key: 'sk-ar-test-key' });
+    const db = getDb();
+    stubAgentRouter({ data: [{ id: 'gpt-6.1-sol' }] });
+    await post(app, AR_DISCOVER, {});
+
+    // Operator disables the row; it then vanishes upstream and later returns.
+    db.prepare("UPDATE models SET enabled = 0 WHERE platform = 'agentrouter' AND model_id = 'gpt-6.1-sol'").run();
+    stubAgentRouter({ data: [{ id: 'gpt-6.2-sol' }] });
+    await post(app, AR_DISCOVER, {});
+    stubAgentRouter({ data: [{ id: 'gpt-6.1-sol' }] });
+    await post(app, AR_DISCOVER, {});
+
+    const rows = db.prepare("SELECT model_id, enabled FROM models WHERE platform = 'agentrouter' ORDER BY model_id").all() as any[];
+    expect(rows).toEqual([
+      { model_id: 'gpt-6.1-sol', enabled: 0 }, // operator's choice stands
+      { model_id: 'gpt-6.2-sol', enabled: 0 }, // auto-disabled when it vanished
+    ]);
   });
 
   it('returns the locally registered models from GET without network', async () => {

@@ -1039,6 +1039,8 @@ keysRouter.post('/agentrouter/discover-models', async (_req: Request, res: Respo
       models: result.models,
       added: result.added,
       alreadyRegistered: result.alreadyRegistered,
+      disabled: result.disabled,
+      restored: result.restored,
       discovered: result.models.length,
     });
   } catch (err: any) {
