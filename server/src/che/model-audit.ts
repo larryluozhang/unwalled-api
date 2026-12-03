@@ -13,12 +13,19 @@
  */
 import { getDb, getUnifiedApiKey, initDb } from '../db/index.js';
 import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './audit-settings.js';
+import { customModelSeed } from '../services/custom-model-seed.js';
 import { decrypt } from '../lib/crypto.js';
 import { readFileSync } from 'node:fs';
 
 const GATEWAY = process.env.CHE_AUDIT_GATEWAY ?? 'http://127.0.0.1:3001';
 const WRITE = (process.env.CHE_AUDIT_WRITE ?? '1') !== '0';
 const PROBE_TIMEOUT_MS = 25_000;
+// che.41: rank 的合法域。scoring.ts 的 intelligenceComposite 用
+// tier*1000 - sqrt(rank)*31 让「档位严格压过 rank」，前提是 rank ≤ 1000
+// （sqrt(1000)*31 ≈ 980 < 1000）。写 1000 以上会打破档位优先级，而且
+// PATCH /api/models/:id 的 Zod 校验是 1..1000，超限行在详情页永远保存不了。
+const RANK_MIN = 1;
+const RANK_MAX = 1000;
 // che.17: 思考型模型（Kimi-K3/DeepSeek-R1/Gemini thinking）在低 max_tokens 下
 // （续：GLM-5.3-Flash 128 仍空、256 成，阈值定 256）
 // 推理烧光预算返回 empty_completion（sail Kimi-K3 实测 ≤64 空、128 成）。
@@ -356,8 +363,16 @@ async function main(): Promise<void> {
   const summary: Record<string, number> = {};
   const bump = (c: Category) => { summary[c] = (summary[c] ?? 0) + 1; };
   let changes = 0;
-  let rankOffset = 1;
   const okLatencies: Array<{ platform: string; modelId: string; latencyMs: number }> = [];
+
+  /** che.41: 新登记模型的种子——用 #488 定下的目录中位数，而不是「全局
+   *  MAX+1」。MAX+1 让 rank 单调膨胀到数千，既撞破 RANK_MAX 上限，也让
+   *  所有自动登记的模型在 intelligence 轴上恒排末位（"unknown" 被当成
+   *  "worst"）。库无数据时 customModelSeed 自带 Medium/50/50 兜底。
+   *
+   *  每轮只取一次快照：种子是"插入时刻的目录中游"，不需要每行重算。 */
+  const seed = customModelSeed(db);
+  const seedRank = (v: number) => Math.min(RANK_MAX, Math.max(RANK_MIN, Math.round(v)));
 
   for (const platform of platforms) {
     const keyRow = keys.find((k) => k.platform === platform)!;
@@ -521,16 +536,18 @@ async function main(): Promise<void> {
             }
             continue;
           }
-          const ir = (db.prepare('SELECT COALESCE(MAX(intelligence_rank),0) AS v FROM models').get() as { v: number }).v + rankOffset;
-          const sr = (db.prepare('SELECT COALESCE(MAX(speed_rank),0) AS v FROM models').get() as { v: number }).v + rankOffset;
-          rankOffset++;
+          // che.41: 种子取目录中位数（#488），并夹在 [RANK_MIN, RANK_MAX] 内。
+          // size_label 也必须带上——空串会被 tierValue() 判 0，让模型在
+          // intelligence 轴恒低于所有真实档位（比 rank 越界更隐蔽）。
+          const ir = seedRank(seed.intelligenceRank);
+          const sr = seedRank(seed.speedRank);
           const res = db.prepare(`INSERT OR IGNORE INTO models (platform, model_id, display_name, intelligence_rank, speed_rank,
             monthly_token_budget, context_window, enabled, supports_vision, key_id, supports_tools,
-            paid_input_per_m, paid_output_per_m, source, endpoint_scope)
-            VALUES (?, ?, ?, ?, ?, ?, 131072, ?, 0, ?, 0, 0, 0, 'custom', '')`)
+            paid_input_per_m, paid_output_per_m, size_label, source, endpoint_scope)
+            VALUES (?, ?, ?, ?, ?, ?, 131072, ?, 0, ?, 0, 0, 0, ?, 'custom', '')`)
             .run(platform, m, `${m} (${platform}, che-audit)`, ir, sr,
               quarantine ? 'che-audit quarantine 待定性' : 'che-audit discovered (unverified quota)',
-              quarantine ? 0 : 1, keyRow.id);
+              quarantine ? 0 : 1, keyRow.id, seed.sizeLabel);
           if (res.changes > 0) {
             if (!quarantine) {
               const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM fallback_config').get() as { v: number }).v;
