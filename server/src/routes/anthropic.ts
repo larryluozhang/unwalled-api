@@ -318,10 +318,15 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
           ...(typeof thoughtSignature === 'string' && thoughtSignature.length > 0 ? { thought_signature: thoughtSignature } : {}),
         });
       } else if (type === 'tool_result') {
+        const flattened = flattenToolResult((block as any).content);
+        // Empty tool results (a tool that produced no text) must go as null,
+        // not '' — strict OpenAI-compatible relays (qnaigc's free tier among
+        // them, verified 2026-12-04) reject an empty string content with 400
+        // "a message has empty content", while null/omitted is accepted.
         toolResults.push({
           role: 'tool',
           tool_call_id: String((block as any).tool_use_id ?? ''),
-          content: flattenToolResult((block as any).content),
+          content: flattened.length > 0 ? flattened : null,
         });
       } else if (type === 'document') {
         // A document that is already text costs nothing to inline. One that
