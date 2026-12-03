@@ -1627,7 +1627,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
         || (typeof m.content === 'string' && m.content.length === 0)
         || (Array.isArray(m.content) && m.content.length === 0);
       const assistantContent: ChatMessage['content'] = hasToolCalls
-        ? (m.content ?? null)
+        ? (isEmptyContent ? null : m.content!)
         : (isEmptyContent ? '' : m.content!);
       return {
         role: 'assistant',
@@ -1664,10 +1664,15 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     }
 
     if (m.role === 'tool') {
+      // Null, missing or EMPTY-ARRAY content (a tool that returned nothing) →
+      // "". qnaigc and other strict relays 400 an empty-array content as
+      // "Field required"; "" is accepted (verified 2026-12-04). (#200/che.42)
+      const emptyToolContent = m.content == null
+        || (typeof m.content === 'string' && m.content.length === 0)
+        || (Array.isArray(m.content) && m.content.length === 0);
       return {
         role: 'tool',
-        // Null/missing content (a tool that returned nothing) → "". (#200)
-        content: m.content ?? '',
+        content: emptyToolContent ? '' : m.content!,
         tool_call_id: takeToolCallId(m.tool_call_id),
         ...(m.name ? { name: m.name } : {}),
       };
