@@ -1694,10 +1694,14 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // (qnaigc) 400 "content: Field required" / "message content is required".
     // Null content is legal only on an assistant turn carrying tool_calls.
     const c = m.content;
-    // tool_calls is optional in the schema; keep null content only when the
-    // message carries tool calls (the OpenAI-correct shape for an assistant
-    // turn), coerce everything else null/undefined to ''.
-    const normalizedContent = c == null
+    // che.42: empty-string content is accepted by strict relays; null,
+    // undefined AND empty-array content are not (qnaigc 400s each in its own
+    // wording). Keep null only on an assistant turn carrying tool_calls (the
+    // OpenAI-correct shape); coerce everything else empty to ''.
+    const isEmptyContent = c == null
+      || (typeof c === 'string' && c.length === 0)
+      || (Array.isArray(c) && c.length === 0);
+    const normalizedContent = isEmptyContent
       ? (Array.isArray((m as { tool_calls?: unknown }).tool_calls) && ((m as { tool_calls?: unknown[] }).tool_calls?.length ?? 0) > 0 ? null : '')
       : c;
     return {
