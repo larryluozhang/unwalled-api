@@ -339,7 +339,7 @@ export class OpenAICompatProvider extends BaseProvider {
       const errMsg = typeof (err as { error?: { message?: unknown } })?.error?.message === 'string'
         ? (err as { error?: { message?: string } }).error!.message!
         : '';
-      if (process.env.CHE_DEBUG_400 === '1' || /content|Field required|messages\[\d+\]/i.test(errMsg)) {
+      if (process.env.CHE_DEBUG_400 === '1' || res.status === 400 || /content|Field required|messages\[\d+\]/i.test(errMsg)) {
         try {
           const _bad = (messages as unknown as Array<Record<string, unknown>>).map((m, i) => ({
             i,
