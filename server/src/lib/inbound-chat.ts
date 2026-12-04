@@ -47,6 +47,7 @@ import { newClientAbortError, isUpstreamClassificationOutput, newInBandProviderE
 import { logRequest } from './request-log.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
 import type { CompletionOptions } from '../providers/base.js';
+import { dropEmptyOutboundMessages } from './empty-content.js';
 
 export interface InboundChatRequest {
   model?: string;
@@ -260,7 +261,7 @@ export async function runInboundChat(
       if (!input.stream) {
         const result = await route.provider.chatCompletion(
           route.apiKey,
-          input.messages,
+          dropEmptyOutboundMessages(input.messages),
           route.modelId,
           options,
         );
@@ -374,7 +375,7 @@ export async function runInboundChat(
       try {
         const stream = route.provider.streamChatCompletion(
           route.apiKey,
-          input.messages,
+          dropEmptyOutboundMessages(input.messages),
           route.modelId,
           options,
         );
