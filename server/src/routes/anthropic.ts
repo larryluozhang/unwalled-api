@@ -351,6 +351,11 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
       // User turn. Anthropic carries tool results inside a user message; split
       // them into the `tool` messages OpenAI expects (which must directly
       // follow the assistant's tool_calls), then any fresh user text/images.
+      // An empty user turn (no tool results, text or image — e.g. a replayed
+      // blank user message after compression) must never produce a user
+      // message with null/empty content: qnaigc and other strict relays 400
+      // `content: Field required` / `message content is required` on it
+      // (verified 2026-12-04), while "" is accepted.
       messages.push(...toolResults);
       if (imageBlocks.length > 0) {
         const blocks: ChatContentBlock[] = [];

@@ -1689,11 +1689,22 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       };
     }
 
+    // che.42: never forward a user/assistant message with null/undefined
+    // content — JSON.stringify drops undefined keys and strict relays
+    // (qnaigc) 400 "content: Field required" / "message content is required".
+    // Null content is legal only on an assistant turn carrying tool_calls.
+    const c = m.content;
+    // tool_calls is optional in the schema; keep null content only when the
+    // message carries tool calls (the OpenAI-correct shape for an assistant
+    // turn), coerce everything else null/undefined to ''.
+    const normalizedContent = c == null
+      ? (Array.isArray((m as { tool_calls?: unknown }).tool_calls) && ((m as { tool_calls?: unknown[] }).tool_calls?.length ?? 0) > 0 ? null : '')
+      : c;
     return {
       // 'developer' is OpenAI's newer name for the system role — providers
       // downstream only know 'system'. (#200)
       role: m.role === 'developer' ? 'system' : m.role,
-      content: m.content,
+      content: normalizedContent,
       ...(m.name ? { name: m.name } : {}),
     };
   });
