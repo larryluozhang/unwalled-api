@@ -332,6 +332,25 @@ export class OpenAICompatProvider extends BaseProvider {
         out._routed_via = { platform: this.platform, model: modelId };
         return out;
       }
+      // che.42: strict relays 400 with "messages[N].content: Field required"
+      // when a forwarded message lacks a content key. Dump the message shapes
+      // (role / has content / content type / tool_calls count) so the offending
+      // message can be identified from the log without body persistence.
+      const errMsg = typeof (err as { error?: { message?: unknown } })?.error?.message === 'string'
+        ? (err as { error?: { message?: string } }).error!.message!
+        : '';
+      if (process.env.CHE_DEBUG_400 === '1' || /content|Field required|messages\[\d+\]/i.test(errMsg)) {
+        try {
+          const _bad = (messages as unknown as Array<Record<string, unknown>>).map((m, i) => ({
+            i,
+            role: m.role,
+            hasContent: Object.prototype.hasOwnProperty.call(m, 'content'),
+            ct: Array.isArray(m.content) ? `array:${m.content.length}` : typeof m.content,
+            tc: Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+          })).filter(x => !x.hasContent);
+          if (_bad.length) console.error(`[debug400] ${this.platform} missing-content:`, JSON.stringify(_bad.slice(0, 10)));
+        } catch (_e) { /* nothing to dump */ }
+      }
       throw providerHttpError(res, `${this.name} API error ${res.status}: ${this.upstreamErrorText(err, res)}`, err);
     }
 
