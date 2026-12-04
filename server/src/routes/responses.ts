@@ -36,6 +36,7 @@ import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } fr
 import { enforceJsonContent } from '../lib/structured-output.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, newInBandProviderError, } from '../lib/error-classify.js';
+import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
@@ -908,7 +909,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
         try {
           const gen = route.provider.streamChatCompletion(
             route.apiKey,
-            messages,
+            dropEmptyOutboundMessages(messages),
             route.modelId,
             dispatchOpts,
             quotaContextForRoute(route, 'responses'),
@@ -1157,7 +1158,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
 
       const result = await route.provider.chatCompletion(
         route.apiKey,
-        messages,
+        dropEmptyOutboundMessages(messages),
         route.modelId,
         dispatchOpts,
         quotaContextForRoute(route, 'responses'),
