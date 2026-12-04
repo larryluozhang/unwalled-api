@@ -35,7 +35,7 @@ import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { isClientAbortError, newClientAbortError, newHedgeAbortError } from '../lib/error-classify.js';
+import { isClientAbortError, newClientAbortError, newHedgeAbortError, newInBandProviderError, } from '../lib/error-classify.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
@@ -922,7 +922,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
             // response.failed.
             const anyChunk = chunk as Record<string, any>;
             if (anyChunk.error && !anyChunk.choices) {
-              throw new Error(`in-band provider error from ${route.displayName}: ${anyChunk.error.message ?? 'provider error'}`);
+              throw newInBandProviderError(route.displayName, anyChunk.error);
             }
 
             const choice0 = chunk.choices?.[0];

@@ -20,7 +20,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
-import { isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
+import { newInBandProviderError, isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
@@ -38,6 +38,7 @@ import type { AffinityContext } from '../services/cache-affinity.js';
 import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
 import { claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
+import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 
 export const proxyRouter = Router();
 
@@ -2292,6 +2293,11 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     if (route.platform === 'github') {
       outboundMessages = truncateMessagesForGithub(outboundMessages);
     }
+    // che.43: last line of defence before the provider call. Compression,
+    // context handoff, reasoning restore and the GitHub trim all run after the
+    // route-level message build and can leave an empty turn behind; radeon
+    // rejects any empty content ('message content cannot be empty').
+    outboundMessages = dropEmptyOutboundMessages(outboundMessages);
 
       if (stream) {
         // — Stream turn-integrity (#231 audit) —
@@ -2414,7 +2420,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
             // the turn succeeded.
             if (anyChunk.error && !anyChunk.choices) {
               const msg = anyChunk.error.message ?? JSON.stringify(anyChunk.error).slice(0, 200);
-              if (!headerSent) throw new Error(`in-band provider error from ${route.displayName}: ${msg}`);
+              if (!headerSent) throw newInBandProviderError(route.displayName, anyChunk.error);
               console.error(`[Proxy] In-band error frame from ${route.displayName} mid-stream:`, msg);
               writeChunk({ error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(String(msg))}`, type: 'stream_error' } });
               try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }

@@ -346,6 +346,36 @@ export function isKeyAuthError(err: any): boolean {
     || msg.includes('authentication failed');
 }
 
+/**
+ * Build the Error for an in-band provider error frame ({"error":…} inside a
+ * 200 SSE stream). Such an error carries no HTTP status, so isKeyAuthError
+ * falls back to substring matching over the message — and a validation error
+ * dumps the whole request, where a stray '401' anywhere in the echoed prompt
+ * classified a payload rejection as key-auth (radeon 'message content cannot
+ * be empty', 2026-12-05: healthy keys rotated, 502 'failed authentication').
+ * Attach the status the frame implies: an explicit numeric status/code when
+ * present, else 400 when the text reads as a request rejection. Key-specific
+ * wording still classifies as auth on a 400 (see isKeyAuthError). (#che.43)
+ */
+export function newInBandProviderError(displayName: string, error: unknown): Error {
+  const frame = (error ?? {}) as { message?: unknown; status?: unknown; code?: unknown };
+  const raw = frame.message ?? JSON.stringify(error).slice(0, 200);
+  const msg = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  const err = new Error(`in-band provider error from ${displayName}: ${msg}`) as Error & { status?: number };
+  const numeric = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d{3}$/.test(v) ? Number(v) : 0);
+  const status = numeric(frame.status) || numeric(frame.code);
+  if (status >= 400 && status <= 599) {
+    err.status = status;
+  } else if (/\b[45]\d\d\b\s+(bad request|unprocessable|not found|unprocessable entity)/i.test(msg)
+    || /validation error|cannot be empty|is required|field required|is empty|invalid request|bad request/i.test(msg)
+    // Google-style bad key arrives as 400 INVALID_ARGUMENT (#268) — a 400
+    // here still classifies as auth through the key-specific branch below.
+    || /api key not valid|api key expired|api_key_invalid/i.test(msg)) {
+    err.status = 400;
+  }
+  return err;
+}
+
 // A 429 whose body says the provider's DAILY free allocation is spent (observed
 // live: Cloudflare "you have used up your daily free allocation of 10,000
 // neurons"; OpenRouter "free-models-per-day"). A transient 90s cooldown just

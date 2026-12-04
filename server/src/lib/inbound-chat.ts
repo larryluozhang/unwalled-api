@@ -43,7 +43,7 @@ import {
   startsWithDialectMarker,
 } from './tool-call-rescue.js';
 import { sanitizeProviderErrorMessage } from './error-redaction.js';
-import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
+import { newClientAbortError, isUpstreamClassificationOutput, newInBandProviderError, } from './error-classify.js';
 import { logRequest } from './request-log.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
 import type { CompletionOptions } from '../providers/base.js';
@@ -382,7 +382,7 @@ export async function runInboundChat(
           if (clientGone) break;
           const anyChunk = chunk as Record<string, any>;
           if (anyChunk.error && !anyChunk.choices) {
-            throw new Error(anyChunk.error.message ?? `in-band provider error from ${route.displayName}`);
+            throw newInBandProviderError(route.displayName, anyChunk.error);
           }
           const choice = anyChunk.choices?.[0];
           if (!choice) continue;
