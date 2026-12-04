@@ -1617,7 +1617,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     return pendingToolCallIds.shift() ?? `call_auto_${++syntheticIdCounter}`;
   };
 
-  let messages: ChatMessage[] = parsed.data.messages.map((m): ChatMessage => {
+  let messages: ChatMessage[] = parsed.data.messages.map((m): ChatMessage | null => {
     if (m.role === 'assistant') {
       const hasToolCalls = (m.tool_calls?.length ?? 0) > 0;
       // With tool_calls, content: null is the correct OpenAI shape — keep it.
@@ -1694,13 +1694,15 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     // (qnaigc) 400 "content: Field required" / "message content is required".
     // Null content is legal only on an assistant turn carrying tool_calls.
     const c = m.content;
-    // che.42: empty-string content is accepted by strict relays; null,
-    // undefined AND empty-array content are not (qnaigc 400s each in its own
-    // wording). Keep null only on an assistant turn carrying tool_calls (the
-    // OpenAI-correct shape); coerce everything else empty to ''.
+    // che.42: strict relays reject empty user turns in ANY spelling — '' as
+    // 'text content is empty', [] as 'Field required' / 'must not be empty',
+    // null as 'message content is required' (qnaigc, verified 2026-12-04).
+    // There is no forwarding shape for an empty user message: drop it.
+    // Assistant null stays legal only when tool_calls are present.
     const isEmptyContent = c == null
       || (typeof c === 'string' && c.length === 0)
       || (Array.isArray(c) && c.length === 0);
+    if (m.role === 'user' && isEmptyContent) return null;
     const normalizedContent = isEmptyContent
       ? (Array.isArray((m as { tool_calls?: unknown }).tool_calls) && ((m as { tool_calls?: unknown[] }).tool_calls?.length ?? 0) > 0 ? null : '')
       : c;
@@ -1711,7 +1713,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       content: normalizedContent,
       ...(m.name ? { name: m.name } : {}),
     };
-  });
+  }).filter((x): x is ChatMessage => x !== null);
 
   let cacheControlPrefixLength = 0;
   parsed.data.messages.forEach((message, index) => {
