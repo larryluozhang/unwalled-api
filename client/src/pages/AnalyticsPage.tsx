@@ -280,6 +280,14 @@ interface RecentCallsResponse {
   rows: RecentCallRow[]
 }
 
+// Facet options for the recent-calls filter dropdowns, from
+// GET /api/analytics/requests/facets — distinct, most-frequent-first values.
+interface RequestFacets {
+  clientIps: string[]
+  agents: string[]
+  modelIds: string[]
+}
+
 // One hop of the failover ladder, from GET /api/analytics/requests/:id.
 interface RequestAttempt {
   ordinal: number
@@ -583,6 +591,14 @@ export default function AnalyticsPage() {
   // shows 'relay.example.com', not 'custom:https://relay.example.com' (#889).
   const providerDisplay = new Map(byPlatform.map((p) => [p.providerId, p.endpoint ?? p.platform]))
 
+  // Facet options for the recent-calls filter dropdowns (agent / client IP /
+  // model). Cached per range so switching windows refetches, matching how the
+  // other analytics queries key their cache.
+  const { data: facets = { clientIps: [], agents: [], modelIds: [] } } = useQuery({
+    queryKey: ['analytics', 'requests', 'facets', range],
+    queryFn: () => apiFetch<RequestFacets>(`/api/analytics/requests/facets?range=${range}`),
+  })
+
   const { data: byClient = [] } = useQuery({
     queryKey: ['analytics', 'by-client', range],
     queryFn: () => apiFetch<ByClientRow[]>(`/api/analytics/by-client?range=${range}`),
@@ -622,6 +638,9 @@ export default function AnalyticsPage() {
   // (and caches) each combination on its own.
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [platformFilter, setPlatformFilter] = useState<string>('all')
+  const [agentFilter, setAgentFilter] = useState<string>('all')
+  const [clientIpFilter, setClientIpFilter] = useState<string>('all')
+  const [modelFilter, setModelFilter] = useState<string>('all')
   const [detailId, setDetailId] = useState<number | null>(null)
 
   // Paged at the server's 500-row cap; the "load more" button appends the
@@ -634,13 +653,17 @@ export default function AnalyticsPage() {
     fetchNextPage: fetchMoreRecentCalls,
     isFetchingNextPage: recentCallsLoadingMore,
   } = useInfiniteQuery({
-    queryKey: ['analytics', 'requests', range, statusFilter, platformFilter],
+    queryKey: ['analytics', 'requests', range, statusFilter, platformFilter, agentFilter, clientIpFilter, modelFilter],
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ range, limit: String(RECENT_CALLS_PAGE_SIZE), offset: String(pageParam) })
       if (statusFilter !== 'all') params.set('status', statusFilter)
       // provider (not platform) so a selected custom relay filters to itself
       // instead of every custom endpoint (#889). Catalog ids equal the platform.
       if (platformFilter !== 'all') params.set('provider', platformFilter)
+      // Caller-identity filters compose with status/provider by AND server-side.
+      if (agentFilter !== 'all') params.set('agent', agentFilter)
+      if (clientIpFilter !== 'all') params.set('clientIp', clientIpFilter)
+      if (modelFilter !== 'all') params.set('modelId', modelFilter)
       return apiFetch<RecentCallsResponse>(`/api/analytics/requests?${params}`)
     },
     initialPageParam: 0,
@@ -1002,6 +1025,45 @@ export default function AnalyticsPage() {
                             <span>{p.endpoint ?? p.platform}</span>
                           </span>
                         </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={agentFilter} onValueChange={(v) => setAgentFilter(v ?? 'all')}>
+                    <SelectTrigger size="sm" aria-label={t('analytics.clientAgent')}>
+                      <SelectValue>
+                        {(v: string) => (!v || v === 'all' ? t('analytics.allAgents') : v)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t('analytics.allAgents')}</SelectItem>
+                      {facets.agents.map((a) => (
+                        <SelectItem key={a} value={a}>{shortUserAgent(a)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={clientIpFilter} onValueChange={(v) => setClientIpFilter(v ?? 'all')}>
+                    <SelectTrigger size="sm" aria-label={t('analytics.clientIp')}>
+                      <SelectValue>
+                        {(v: string) => (!v || v === 'all' ? t('analytics.allClientIps') : v)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t('analytics.allClientIps')}</SelectItem>
+                      {facets.clientIps.map((ip) => (
+                        <SelectItem key={ip} value={ip}>{ip}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={modelFilter} onValueChange={(v) => setModelFilter(v ?? 'all')}>
+                    <SelectTrigger size="sm" aria-label={t('common.model')}>
+                      <SelectValue>
+                        {(v: string) => (!v || v === 'all' ? t('analytics.allModels') : v)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t('analytics.allModels')}</SelectItem>
+                      {facets.modelIds.map((m) => (
+                        <SelectItem key={m} value={m}>{m}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

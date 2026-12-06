@@ -41,6 +41,22 @@ function getSinceTimestamp(range: string): string {
   }
 }
 
+// Client IP filter: exact-match on r.client_ip, so only IP-shaped characters
+// (digits, dots, colons and IPv6 hex letters) are allowed. Whitelisted shape
+// (not interpolated) keeps the bound parameter safe; anything else is a client
+// bug, not a filter.
+function isValidClientIp(value: string): boolean {
+  if (value.length === 0 || value.length > 64) return false;
+  return /^[0-9a-fA-F.:]+$/.test(value);
+}
+
+// Generic exact-match text filter (agent, modelId): bounded length, no control
+// CR/LF that could smuggle newlines into a log or a later interpolation. Values
+// are always applied as bound parameters.
+function isValidTextFilter(value: string, maxLength: number): boolean {
+  return value.length > 0 && value.length <= maxLength && !/[\r\n]/.test(value);
+}
+
 // Range-based window read from the durable `request_hourly` aggregate. The raw
 // `requests` table is pruned by REQUEST_ANALYTICS_MAX_ROWS, so any analytics
 // count that depends on a >=7d window must read from the hourly table to stay
@@ -654,14 +670,40 @@ analyticsRouter.get('/requests', (req: Request, res: Response) => {
     providerFilterSql = ' AND r.platform = ?';
     providerFilterParams.push(platform);
   }
+
+  // Caller-identity filters. Each is validated on shape and applied as a bound
+  // parameter (never interpolated), and every filter composes with the others
+  // by AND — the count and select queries share filterSql/filterParams, so the
+  // reported total always matches the filtered rows.
+  const clientIp = req.query.clientIp as string | undefined;
+  if (clientIp !== undefined && !isValidClientIp(clientIp)) {
+    res.status(400).json({ error: 'invalid clientIp filter' });
+    return;
+  }
+  const agent = req.query.agent as string | undefined;
+  if (agent !== undefined && !isValidTextFilter(agent, 256)) {
+    res.status(400).json({ error: 'invalid agent filter' });
+    return;
+  }
+  const modelId = req.query.modelId as string | undefined;
+  if (modelId !== undefined && !isValidTextFilter(modelId, 256)) {
+    res.status(400).json({ error: 'invalid modelId filter' });
+    return;
+  }
   const db = getDb();
 
   const filterSql =
     (status !== undefined ? ' AND r.status = ?' : '') +
-    providerFilterSql;
+    providerFilterSql +
+    (clientIp !== undefined ? ' AND r.client_ip = ?' : '') +
+    (agent !== undefined ? ' AND r.client_user_agent = ?' : '') +
+    (modelId !== undefined ? ' AND r.model_id = ?' : '');
   const filterParams = [
     ...(status !== undefined ? [status] : []),
     ...providerFilterParams,
+    ...(clientIp !== undefined ? [clientIp] : []),
+    ...(agent !== undefined ? [agent] : []),
+    ...(modelId !== undefined ? [modelId] : []),
   ];
 
   const total = (db.prepare(
@@ -710,6 +752,33 @@ analyticsRouter.get('/requests', (req: Request, res: Response) => {
       // row of a proxied request; mid-ladder failure rows report 0.
       attemptCount: r.attempt_count,
     })),
+  });
+});
+
+// Facet options for the recent-calls list: distinct client IPs, user agents and
+// model ids over the range window, most frequent first. The dashboard renders
+// them as filter dropdowns, so they must be bounded and non-empty (an empty
+// client_ip/UA — e.g. a loopback call with no UA — is never a useful facet). All
+// values come out of the requests table verbatim; only `range` is read from the
+// request and it is whitelisted by getSinceTimestamp, never interpolated.
+analyticsRouter.get('/requests/facets', (req: Request, res: Response) => {
+  const range = (req.query.range as string) ?? '7d';
+  const since = getSinceTimestamp(range);
+  const db = getDb();
+
+  const distinct = (column: string) => (db.prepare(
+    `SELECT ${column} as value, COUNT(*) as n
+       FROM requests
+      WHERE ${column} IS NOT NULL AND ${column} != '' AND created_at >= ?
+      GROUP BY ${column}
+      ORDER BY n DESC, ${column} ASC
+      LIMIT 200`
+  ).all(since) as any[]).map((r: any) => r.value as string);
+
+  res.json({
+    clientIps: distinct('client_ip'),
+    agents: distinct('client_user_agent'),
+    modelIds: distinct('model_id'),
   });
 });
 

@@ -22,11 +22,11 @@ async function request(app: Express, path: string) {
   return { status: res.status, body: data };
 }
 
-function insertCall(createdAt: string, clientIp: string | null, clientUserAgent: string | null, status = 'success', platform = 'test') {
+function insertCall(createdAt: string, clientIp: string | null, clientUserAgent: string | null, status = 'success', platform = 'test', modelId = 'test-model') {
   getDb().prepare(`
     INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, error, created_at, client_ip, client_user_agent)
-    VALUES (?, 'test-model', ?, 10, 5, 42, NULL, ?, ?, ?)
-  `).run(platform, status, createdAt, clientIp, clientUserAgent);
+    VALUES (?, ?, ?, 10, 5, 42, NULL, ?, ?, ?)
+  `).run(platform, modelId, status, createdAt, clientIp, clientUserAgent);
 }
 
 function recentUtcTimestamp(hour: number) {
@@ -151,5 +151,91 @@ describe('GET /api/analytics/requests', () => {
 
     const row = getDb().prepare('SELECT client_ip, client_user_agent FROM requests ORDER BY id DESC LIMIT 1').get() as any;
     expect(row).toEqual({ client_ip: '192.168.0.99', client_user_agent: 'vitest-client/1.0' });
+  });
+
+  it('filters by clientIp (exact match)', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '192.168.0.10', 'curl/8.6.0');
+    insertCall(recentUtcTimestamp(9).sql, '192.168.0.20', 'curl/8.6.0');
+    insertCall(recentUtcTimestamp(10).sql, '2001:db8::1', 'python-httpx/0.27');
+
+    const byIp = await request(app, '/api/analytics/requests?range=7d&clientIp=' + encodeURIComponent('192.168.0.10'));
+    expect(byIp.status).toBe(200);
+    expect(byIp.body.total).toBe(1);
+    expect(byIp.body.rows.map((r: any) => r.clientIp)).toEqual(['192.168.0.10']);
+
+    const byV6 = await request(app, '/api/analytics/requests?range=7d&clientIp=' + encodeURIComponent('2001:db8::1'));
+    expect(byV6.body.total).toBe(1);
+  });
+
+  it('filters by agent (exact match on client_user_agent)', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '10.0.0.1', 'curl/8.6.0');
+    insertCall(recentUtcTimestamp(9).sql, '10.0.0.2', 'python-httpx/0.27');
+    insertCall(recentUtcTimestamp(10).sql, '10.0.0.1', 'curl/8.6.0');
+
+    const byAgent = await request(app, '/api/analytics/requests?range=7d&agent=' + encodeURIComponent('python-httpx/0.27'));
+    expect(byAgent.status).toBe(200);
+    expect(byAgent.body.total).toBe(1);
+    expect(byAgent.body.rows[0].clientUserAgent).toBe('python-httpx/0.27');
+  });
+
+  it('filters by modelId (exact match)', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '10.0.0.1', 'ua', 'success', 'test', 'gpt-4o');
+    insertCall(recentUtcTimestamp(9).sql, '10.0.0.2', 'ua', 'success', 'test', 'claude-3');
+    insertCall(recentUtcTimestamp(10).sql, '10.0.0.1', 'ua', 'error', 'test', 'gpt-4o');
+
+    const byModel = await request(app, '/api/analytics/requests?range=7d&modelId=' + encodeURIComponent('claude-3'));
+    expect(byModel.status).toBe(200);
+    expect(byModel.body.total).toBe(1);
+    expect(byModel.body.rows.map((r: any) => r.modelId)).toEqual(['claude-3']);
+  });
+
+  it('combines clientIp/agent/modelId with status, keeping total consistent', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '192.168.0.5', 'curl/8.6.0', 'success', 'test', 'gpt-4o');
+    insertCall(recentUtcTimestamp(9).sql, '192.168.0.5', 'curl/8.6.0', 'error', 'test', 'gpt-4o');
+    insertCall(recentUtcTimestamp(10).sql, '192.168.0.5', 'python-httpx/0.27', 'success', 'test', 'gpt-4o');
+
+    const combo = await request(app, '/api/analytics/requests?range=7d'
+      + '&clientIp=' + encodeURIComponent('192.168.0.5')
+      + '&agent=' + encodeURIComponent('curl/8.6.0')
+      + '&modelId=' + encodeURIComponent('gpt-4o')
+      + '&status=success');
+    expect(combo.status).toBe(200);
+    expect(combo.body.total).toBe(1);
+    expect(combo.body.rows[0]).toMatchObject({ clientIp: '192.168.0.5', clientUserAgent: 'curl/8.6.0', modelId: 'gpt-4o', status: 'success' });
+
+    // Same caller, different agent: excluded.
+    const agent2 = await request(app, '/api/analytics/requests?range=7d'
+      + '&clientIp=' + encodeURIComponent('192.168.0.5')
+      + '&agent=' + encodeURIComponent('python-httpx/0.27'));
+    expect(agent2.body.total).toBe(1);
+  });
+
+  it('rejects invalid clientIp/agent/modelId filters with 400', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '10.0.0.1', 'ua');
+
+    expect((await request(app, '/api/analytics/requests?range=7d&clientIp=' + encodeURIComponent('a b;--'))).status).toBe(400);
+    expect((await request(app, '/api/analytics/requests?range=7d&clientIp=' + encodeURIComponent('not-an-ip!'))).status).toBe(400);
+    expect((await request(app, '/api/analytics/requests?range=7d&clientIp=' + encodeURIComponent('1'.repeat(65)))).status).toBe(400);
+    expect((await request(app, '/api/analytics/requests?range=7d&agent=' + encodeURIComponent('a\r\nb'))).status).toBe(400);
+    expect((await request(app, '/api/analytics/requests?range=7d&agent=' + encodeURIComponent('x'.repeat(257)))).status).toBe(400);
+    expect((await request(app, '/api/analytics/requests?range=7d&modelId=' + encodeURIComponent('m\r\n'))).status).toBe(400);
+  });
+
+  it('returns facet options over the range, most frequent first', async () => {
+    insertCall(recentUtcTimestamp(8).sql, '192.168.0.5', 'curl/8.6.0', 'success', 'test', 'gpt-4o');
+    insertCall(recentUtcTimestamp(9).sql, '192.168.0.5', 'curl/8.6.0', 'success', 'test', 'gpt-4o');
+    insertCall(recentUtcTimestamp(10).sql, '192.168.0.9', 'python-httpx/0.27', 'success', 'test', 'claude-3');
+
+    const { status, body } = await request(app, '/api/analytics/requests/facets?range=7d');
+    expect(status).toBe(200);
+    expect(body.clientIps).toEqual(['192.168.0.5', '192.168.0.9']); // most frequent first
+    expect(body.agents).toEqual(['curl/8.6.0', 'python-httpx/0.27']);
+    expect(body.modelIds).toEqual(['gpt-4o', 'claude-3']);
+
+    // Null/empty values are excluded from facets.
+    getDb().prepare("INSERT INTO requests (platform, model_id, status, input_tokens, output_tokens, latency_ms, error, created_at, client_ip, client_user_agent) VALUES ('test', 'test-model', 'success', 1, 1, 1, NULL, ?, NULL, '')").run(recentUtcTimestamp(11).sql);
+    const again = await request(app, '/api/analytics/requests/facets?range=7d');
+    expect(again.body.clientIps).toEqual(['192.168.0.5', '192.168.0.9']);
+    expect(again.body.agents).toEqual(['curl/8.6.0', 'python-httpx/0.27']);
   });
 });
