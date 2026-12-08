@@ -404,6 +404,7 @@ function upsertModel(db: Db, input: z.infer<typeof modelSchema>): void {
     contextWindow: 'context_window',
     supportsVision: 'supports_vision',
     supportsTools: 'supports_tools',
+    upstreamApi: 'upstream_api',
     enabled: 'enabled',
   };
   for (const key of Object.keys(patch) as Array<keyof ModelOverridePatch>) {

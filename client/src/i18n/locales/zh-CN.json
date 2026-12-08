@@ -186,7 +186,9 @@
     "redactSecretsHint": "识别并打码 API key、token、password、私钥、JWT、Bearer 等凭据。关闭后密钥原样发送。",
     "redactPersonal": "脱敏个人数据",
     "redactPersonalHint": "识别并打码邮箱、手机号、身份证、银行卡、ssh user@host。订单号、UUID、request id 等不会误伤。",
-    "privacyFootnote": "可逆映射：同一值在任何请求里都是同一占位符，缓存前缀仍有效；值只存内存。本版为规则层（正则+字段名感知），中文姓名/地址等需 NER 模型的识别留待后续。默认不改变任何现有链的行为。"
+    "privacyFootnote": "可逆映射：同一值在任何请求里都是同一占位符，缓存前缀仍有效；值只存内存。本版为规则层（正则+字段名感知），中文姓名/地址等需 NER 模型的识别留待后续。默认不改变任何现有链的行为。",
+    "upstreamApiHeading": "上游端点（平台默认）",
+    "upstreamApiHint": "平台里没有单独指定端点的模型走这里。AgentRouter 的模型阵容混用两套接口，按模型族各设各的：gpt-6.x → /v1/responses，gemini-4.x → /v1/chat/completions。"
   },
   "models": {
     "title": "模型",
@@ -307,7 +309,10 @@
     "enableAllHint": "启用所有显示的模型，然后保存",
     "disableAllHint": "停用所有显示的模型，然后保存",
     "enabledOfShown": "显示的 {shown} 个模型中有 {enabled} 个在链中",
-    "rerankTab": "重排"
+    "rerankTab": "重排",
+    "upstreamApi": "上游端点",
+    "upstreamApiHint": "该模型在其提供方走哪个上游接口。「跟随平台默认」使用平台级设置；AgentRouter 的 gpt-6.x 只认 /v1/responses，gemini-4.x 只认 /v1/chat/completions。",
+    "upstreamApiDefault": "跟随平台默认"
   },
   "strategies": {
     "explore": "探索未测模型",

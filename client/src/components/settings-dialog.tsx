@@ -308,6 +308,51 @@ interface AuditSettings {
   paid_platforms: string[]
 }
 
+// Upstream wire per platform (che.46). Only AgentRouter's roster mixes
+// /v1/responses and /v1/chat/completions; a model row can pin its own wire on
+// the model page, and this is the default for the rows that don't. Runtime
+// setting, so a roster change never needs a source edit or a redeploy.
+type PlatformUpstreamApi = { agentrouter: 'chat' | 'responses' }
+
+function UpstreamApiRows({ active }: { active: boolean }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const { data, error } = useQuery<PlatformUpstreamApi>({
+    queryKey: ['upstream-api'],
+    queryFn: () => apiFetch('/api/settings/upstream-api'),
+    enabled: active,
+  })
+  const save = useMutation({
+    mutationFn: (patch: Partial<PlatformUpstreamApi>) =>
+      apiFetch<PlatformUpstreamApi>('/api/settings/upstream-api', { method: 'PUT', body: JSON.stringify(patch) }),
+    onSuccess: result => queryClient.setQueryData(['upstream-api'], result),
+  })
+  return (
+    <>
+      <p className="mt-6 mb-1 flex items-center gap-1.5 text-sm font-medium">
+        {t('settings.upstreamApiHeading')}
+        <InfoHint text={t('settings.upstreamApiHint')} />
+      </p>
+      <Row
+        label="AgentRouter"
+        control={
+          <OptionBar
+            ariaLabel="AgentRouter upstream endpoint"
+            value={data?.agentrouter ?? 'responses'}
+            onValueChange={agentrouter => save.mutate({ agentrouter })}
+            options={[
+              { value: 'responses', label: '/v1/responses' },
+              { value: 'chat', label: '/v1/chat/completions' },
+            ]}
+          />
+        }
+      />
+      {error != null && <p className="mt-4 text-xs text-destructive">{String(error)}</p>}
+      {save.isError && <p className="mt-4 text-xs text-destructive">{t('common.error')}</p>}
+    </>
+  )
+}
+
 function AuditSection({ active }: { active: boolean }) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
@@ -681,6 +726,7 @@ function GeneralSection({ active }: { active: boolean }) {
         )}
       />
       <UpdateChecker active={active} />
+      <UpstreamApiRows active={active} />
     </>
   )
 }

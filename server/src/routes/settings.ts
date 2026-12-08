@@ -27,6 +27,7 @@ import {
 } from '../services/compression/config.js';
 import { getHeadroomThresholds, setHeadroomThresholds, getTaskWeightShare, setTaskWeightShare } from '../services/router.js';
 import { MCP_ENABLED_SETTING, isMcpServerEnabled } from './mcp.js';
+import { AGENTROUTER_UPSTREAM_API_SETTING, platformDefaultUpstreamApi } from '../lib/upstream-api.js';
 import { z } from 'zod';
 import { getAppVersion } from '../lib/app-version.js';
 import {
@@ -299,6 +300,30 @@ function outputLimitState(): { mode: 'off' | 'auto' | number; effectiveCap: numb
   const mode = raw === 'auto' ? 'auto' as const : (effectiveCap ?? 'off' as const);
   return { mode, effectiveCap, autoValue: UNIFIED_MAX_TOKENS_AUTO };
 }
+
+// The AgentRouter platform default upstream wire (che.46). Its roster mixes
+// /v1/responses (gpt-6.x) and /v1/chat/completions (gemini-4.x); a model row can
+// pin its own wire, and this is the fallback for rows that don't. Runtime
+// tunable — no restart, no rebuild.
+settingsRouter.get('/upstream-api', (_req: Request, res: Response) => {
+  res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter') });
+});
+
+const upstreamApiPutSchema = z.object({
+  agentrouter: z.enum(['chat', 'responses']).optional(),
+});
+
+settingsRouter.put('/upstream-api', (req: Request, res: Response) => {
+  const parsed = upstreamApiPutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'agentrouter must be "chat" or "responses"', type: 'invalid_request_error' } });
+    return;
+  }
+  if (parsed.data.agentrouter !== undefined) {
+    setSetting(AGENTROUTER_UPSTREAM_API_SETTING, parsed.data.agentrouter);
+  }
+  res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter') });
+});
 
 // Get the unified output-token cap ('off' = disabled, 'auto' = 32768, or an
 // explicit integer). See lib/sampling-params.ts unifiedMaxTokensCap().

@@ -186,7 +186,9 @@
     "redactSecretsHint": "Mask API keys, tokens, passwords, private keys, JWTs, Bearer credentials. Off sends secrets verbatim.",
     "redactPersonal": "Redact personal data",
     "redactPersonalHint": "Mask emails, phone numbers, ID cards, bank cards, ssh user@host. Order ids, UUIDs and request ids are never masked.",
-    "privacyFootnote": "Reversible: the same value maps to the same placeholder across requests (cache prefixes stay valid); values are held in memory only. This build is the rule layer (regex + field-name awareness); NER-based name/address detection is planned. Existing chains keep their current behavior."
+    "privacyFootnote": "Reversible: the same value maps to the same placeholder across requests (cache prefixes stay valid); values are held in memory only. This build is the rule layer (regex + field-name awareness); NER-based name/address detection is planned. Existing chains keep their current behavior.",
+    "upstreamApiHeading": "Upstream endpoint (platform default)",
+    "upstreamApiHint": "Models without their own endpoint pin use this. AgentRouter's roster mixes both wires: gpt-6.x → /v1/responses, gemini-4.x → /v1/chat/completions."
   },
   "models": {
     "title": "Модели",
@@ -307,7 +309,10 @@
     "enableAllHint": "Turn on every model shown, then Save",
     "disableAllHint": "Turn off every model shown, then Save",
     "enabledOfShown": "{enabled} of {shown} shown models are in the chain",
-    "rerankTab": "Rerank"
+    "rerankTab": "Rerank",
+    "upstreamApi": "Upstream endpoint",
+    "upstreamApiHint": "Which upstream API this model speaks on its provider. \"Platform default\" follows the platform-wide setting; AgentRouter serves gpt-6.x only on /v1/responses and gemini-4.x only on /v1/chat/completions.",
+    "upstreamApiDefault": "Platform default"
   },
   "strategies": {
     "explore": "Изследване на неизмерени модели",

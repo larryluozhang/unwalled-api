@@ -15,6 +15,7 @@ import { pruneUnavailableSavedFusionConfig } from '../services/fusion.js';
 import { getActiveProfileId } from '../services/profile-models.js';
 import { endpointScopeOfKey, qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
+import { supportsPerModelUpstreamApi } from '../lib/upstream-api.js';
 
 export const modelsRouter = Router();
 
@@ -35,6 +36,9 @@ const modelUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   supportsVision: z.boolean().optional(),
   supportsTools: z.boolean().optional(),
+  // The upstream wire this model speaks (che.46). null = follow the platform
+  // default; only platforms whose roster mixes wires (AgentRouter) accept it.
+  upstreamApi: z.enum(['chat', 'responses']).nullable().optional(),
   fallbackEnabled: z.boolean().optional(),
 }).strict();
 
@@ -51,6 +55,7 @@ const MODEL_FIELD_COLUMNS: Record<keyof ModelOverridePatch | 'enabled', string> 
   contextWindow: 'context_window',
   supportsVision: 'supports_vision',
   supportsTools: 'supports_tools',
+  upstreamApi: 'upstream_api',
   enabled: 'enabled',
 };
 
@@ -121,6 +126,17 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
 
   const modelPatch: Partial<typeof parsed.data> = { ...parsed.data };
   delete modelPatch.fallbackEnabled;
+  if (modelPatch.upstreamApi !== undefined) {
+    // A wire pin only means something where the platform's roster mixes wires;
+    // elsewhere the chat path is the platform's, so reject rather than store a
+    // pin that routing would ignore.
+    if (!supportsPerModelUpstreamApi(row.platform)) {
+      res.status(400).json({ error: { message: `${row.platform} models do not take an upstreamApi` } });
+      return;
+    }
+    // null clears the pin back to "follow the platform default".
+    (modelPatch as { upstreamApi?: '' | 'chat' | 'responses' }).upstreamApi = modelPatch.upstreamApi ?? '';
+  }
   const modelKeys = Object.keys(modelPatch) as Array<keyof typeof modelPatch>;
   if (modelKeys.length === 0 && parsed.data.fallbackEnabled === undefined) {
     res.status(400).json({ error: { message: 'No model fields provided' } });
@@ -146,6 +162,7 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
           'displayName', 'intelligenceRank', 'speedRank', 'sizeLabel',
           'rpmLimit', 'rpdLimit', 'tpmLimit', 'tpdLimit',
           'monthlyTokenBudget', 'contextWindow', 'supportsVision', 'supportsTools',
+          'upstreamApi',
         ] as const) {
           if (Object.prototype.hasOwnProperty.call(modelPatch, key)) {
             overridePatch[key] = modelPatch[key] as never;
@@ -260,6 +277,9 @@ modelsRouter.get('/', (_req: Request, res: Response) => {
     enabled: m.enabled === 1,
     supportsVision: m.supports_vision === 1,
     supportsTools: m.supports_tools === 1,
+    // The operator's wire pin (che.46); null = follows the platform default.
+    // Only platforms with a mixed roster report one.
+    upstreamApi: supportsPerModelUpstreamApi(m.platform) ? m.upstream_api || null : null,
     priority: m.priority,
     fallbackEnabled: m.fallback_enabled === 1,
     // Real provenance from models.source ('catalog' | 'user'). The dashboard's

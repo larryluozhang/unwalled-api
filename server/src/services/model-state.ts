@@ -15,6 +15,9 @@ export interface ModelOverridePatch {
   contextWindow?: number | null;
   supportsVision?: boolean;
   supportsTools?: boolean;
+  /** the upstream wire pin ('' = follow the platform default); stored here
+   *  because it must survive a catalog sync the way every other field does. */
+  upstreamApi?: '' | 'chat' | 'responses';
   enabled?: boolean;
 }
 
@@ -33,6 +36,7 @@ const OVERRIDE_COLUMNS: Record<keyof ModelOverridePatch, string> = {
   contextWindow: 'context_window',
   supportsVision: 'supports_vision',
   supportsTools: 'supports_tools',
+  upstreamApi: 'upstream_api',
   enabled: 'enabled',
 };
 

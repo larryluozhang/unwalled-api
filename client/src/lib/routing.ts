@@ -28,6 +28,9 @@ export interface FallbackEntry {
   contextWindow?: number | null
   supportsVision: boolean
   supportsTools: boolean
+  // The upstream wire pinned for this row (che.46); null = follows the platform
+  // default. Only platforms whose roster mixes wires (AgentRouter) report one.
+  upstreamApi?: 'chat' | 'responses' | null
   source?: 'catalog' | 'custom'
   keyId?: number | null
   keyLabel?: string | null

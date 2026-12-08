@@ -25,6 +25,7 @@ import {
   type ResponsesResult,
 } from '../lib/responses-upstream.js';
 import { streamStallTimeoutMs } from '../lib/provider-timeout.js';
+import { resolveUpstreamApi } from '../lib/upstream-api.js';
 
 /** Hosts that ARE Moonshot's OpenAI-compatible API (api.moonshot.ai,
  * api.moonshot.cn, api.kimi.com and their subdomains). */
@@ -264,13 +265,16 @@ export class OpenAICompatProvider extends BaseProvider {
   }
 
   /** Whether THIS request must go to the upstream Responses API instead of
-   * chat/completions. Narrowly gated: only a custom endpoint on AgentRouter's
-   * host, only for models that 400 on chat/completions (see
-   * lib/responses-upstream.ts — verified live 2026-11-15 for gpt-6-astra).
-   * Everything else keeps the plain chat path, including other AgentRouter
-   * models. */
+   * chat/completions. Operator-controlled per platform default and per model
+   * pin (lib/upstream-api.ts, che.46): AgentRouter's roster mixes both wires —
+   * gpt-6.x answers only on responses, gemini-4-* only on chat — so the wire is
+   * a stored setting rather than a platform guard. A custom endpoint on that
+   * same host keeps the historical model-id snapshot as its fallback. */
   private routesThroughResponses(modelId: string): boolean {
-    return usesResponsesUpstream(this.baseUrl, this.platform, modelId);
+    if (this.platform === 'custom') {
+      return usesResponsesUpstream(this.baseUrl, this.platform, modelId);
+    }
+    return resolveUpstreamApi(this.platform, modelId) === 'responses';
   }
 
   async chatCompletion(

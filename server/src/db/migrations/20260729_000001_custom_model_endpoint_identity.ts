@@ -51,14 +51,28 @@ const MODELS_COLUMNS = `
       supports_tools INTEGER NOT NULL DEFAULT 0,
       paid_input_per_m REAL,
       paid_output_per_m REAL,
-      source TEXT NOT NULL DEFAULT 'catalog'`;
+      source TEXT NOT NULL DEFAULT 'catalog',
+      upstream_api TEXT NOT NULL DEFAULT ''`;
 
 const CARRIED_COLUMNS = [
   'id', 'platform', 'model_id', 'display_name', 'intelligence_rank', 'speed_rank',
   'size_label', 'rpm_limit', 'rpd_limit', 'tpm_limit', 'tpd_limit',
   'monthly_token_budget', 'context_window', 'enabled', 'supports_vision', 'key_id',
-  'supports_tools', 'paid_input_per_m', 'paid_output_per_m', 'source',
+  'supports_tools', 'paid_input_per_m', 'paid_output_per_m', 'source', 'upstream_api',
 ].join(', ');
+
+// A column this table gained AFTER this migration must survive the rebuild too,
+// and an install that never ran that later migration does not have it yet. The
+// rebuild copies whatever both sides actually have, so a future column is
+// carried as soon as it exists and falls back to its declared default when the
+// source table predates it — nothing here needs to change per new column.
+function carriedColumnsFor(db: Db): string {
+  const columns = CARRIED_COLUMNS.split(', ');
+  const present = new Set(
+    (db.prepare("SELECT name FROM pragma_table_info('models')").all() as { name: string }[]).map(c => c.name),
+  );
+  return columns.filter(column => present.has(column)).join(', ');
+}
 
 // Tables whose rows must survive the DROP. Discovered from the schema rather
 // than hard-coded, so a table added later that references models is carried too.
@@ -74,7 +88,8 @@ function childTablesOfModels(db: Db): string[] {
     .map(t => t.name);
 }
 
-function rebuildModels(db: Db, extraColumns: string, copiedColumns: string, unique: string): void {
+function rebuildModels(db: Db, extraColumns: string, unique: string): void {
+  const copiedColumns = carriedColumnsFor(db);
   const children = childTablesOfModels(db);
   // AUTOINCREMENT's high-water mark. DROP TABLE takes the sqlite_sequence row
   // with it, and copying rows back only pushes the counter to the highest id
@@ -120,7 +135,6 @@ export function up(db: Db): void {
   rebuildModels(
     db,
     `,\n      endpoint_scope TEXT NOT NULL DEFAULT ''`,
-    CARRIED_COLUMNS,
     'UNIQUE(platform, model_id, endpoint_scope)',
   );
 
@@ -161,5 +175,5 @@ export function down(db: Db): void {
   }
 
   db.exec('DROP INDEX IF EXISTS idx_models_endpoint_scope;');
-  rebuildModels(db, '', CARRIED_COLUMNS, 'UNIQUE(platform, model_id)');
+  rebuildModels(db, '', 'UNIQUE(platform, model_id)');
 }

@@ -40,6 +40,7 @@ import * as profileTimeBudget from '../migrations/20261015_000001_profile_time_b
 import * as profileRoutingStrategy from '../migrations/20261015_000002_profile_routing_strategy.js';
 import * as profileKeySelection from '../migrations/20261109_000001_profile_key_selection.js';
 import * as profileCacheAffinity from '../migrations/20261110_000001_profile_cache_affinity.js';
+import * as modelUpstreamApi from '../migrations/20261209_000001_model_upstream_api.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -92,6 +93,7 @@ export const PROFILE_TIME_BUDGET_FILENAME = '20261015_000001_profile_time_budget
 export const PROFILE_ROUTING_STRATEGY_FILENAME = '20261015_000002_profile_routing_strategy.ts';
 export const PROFILE_KEY_SELECTION_FILENAME = '20261109_000001_profile_key_selection.ts';
 export const PROFILE_CACHE_AFFINITY_FILENAME = '20261110_000001_profile_cache_affinity.ts';
+export const MODEL_UPSTREAM_API_FILENAME = '20261209_000001_model_upstream_api.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -135,4 +137,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: PROFILE_ROUTING_STRATEGY_FILENAME, module: profileRoutingStrategy },
   { filename: PROFILE_KEY_SELECTION_FILENAME, module: profileKeySelection },
   { filename: PROFILE_CACHE_AFFINITY_FILENAME, module: profileCacheAffinity },
+  { filename: MODEL_UPSTREAM_API_FILENAME, module: modelUpstreamApi },
 ];

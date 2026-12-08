@@ -402,12 +402,14 @@ function ProviderSettingsRow({
   const {
     modelDbId, displayName, contextWindow, intelligenceRank, speedRank, sizeLabel,
     rpmLimit, rpdLimit, tpmLimit, tpdLimit, supportsVision, supportsTools, enabled,
+    upstreamApi,
   } = model
   const source: ModelSettingsSource = useMemo(() => ({
     displayName, contextWindow, intelligenceRank, speedRank, sizeLabel,
     rpmLimit, rpdLimit, tpmLimit, tpdLimit, supportsVision, supportsTools, enabled,
+    upstreamApi,
   }), [displayName, contextWindow, intelligenceRank, speedRank, sizeLabel, rpmLimit, rpdLimit,
-    tpmLimit, tpdLimit, supportsVision, supportsTools, enabled])
+    tpmLimit, tpdLimit, supportsVision, supportsTools, enabled, upstreamApi])
 
   const [form, setForm] = useState(() => modelSettingsForm(source))
   useEffect(() => setForm(modelSettingsForm(source)), [modelDbId, source])
@@ -484,6 +486,23 @@ function ProviderSettingsRow({
           <Switch size="sm" checked={form.supportsVision} onCheckedChange={value => setField('supportsVision', value)} />
           <FieldLabel text={t('models.vision')} overridden={overridden.has('supportsVision')} />
         </label>
+        {/* Only platforms whose roster mixes upstream wires report a pin; for
+            the rest the chat path IS the platform's and the picker is noise. */}
+        {model.platform === 'agentrouter' && (
+          <label className="col-span-2 space-y-1 text-xs text-muted-foreground sm:col-span-3 md:col-span-1" title={t('models.upstreamApiHint')}>
+            <FieldLabel text={t('models.upstreamApi')} overridden={overridden.has('upstreamApi')} />
+            <Select value={form.upstreamApi} onValueChange={value => setField('upstreamApi', (value ?? '') as '' | 'chat' | 'responses')}>
+              <SelectTrigger className="w-full" aria-label={t('models.upstreamApi')}>
+                <SelectValue placeholder={t('models.upstreamApiDefault')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">{t('models.upstreamApiDefault')}</SelectItem>
+                <SelectItem value="responses">/v1/responses</SelectItem>
+                <SelectItem value="chat">/v1/chat/completions</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+        )}
         <label className="flex h-8 items-center gap-2 text-xs">
           <Switch size="sm" checked={form.fallbackEnabled} onCheckedChange={value => setField('fallbackEnabled', value)} />
           <span>{t('models.inFallback')}</span>
