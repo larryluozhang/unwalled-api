@@ -39,6 +39,7 @@ import {
   isDailyQuotaExhaustedError,
   isPaymentRequiredError,
   isModelNotFoundError,
+  isUpstreamNoChannelError,
   isModelAccessForbiddenError,
   isProviderBadRequestError,
   isProviderDegradedError,
@@ -461,6 +462,7 @@ export type AttemptErrorClass =
   | 'timeout'
   | 'rate_limited'
   | 'upstream_error'
+  | 'upstream_unavailable'
   | 'error';
 
 export interface AttemptRecord {
@@ -475,6 +477,10 @@ export function classifyAttemptError(err: any): AttemptErrorClass {
   if (isPaymentRequiredError(err)) return 'out_of_credits';
   if (isDailyQuotaExhaustedError(err)) return 'daily_quota_exhausted';
   if (isModelNotFoundError(err)) return 'model_not_found';
+  // A no-channel 503 (AgentRouter "无可用渠道") is upstream CAPACITY, not a
+  // missing model — distinct from model_not_found so an all-no-channel exhaustion
+  // renders 503 instead of a lying 404, and never feeds the retirement heuristic.
+  if (isUpstreamNoChannelError(err)) return 'upstream_unavailable';
   if (isModelAccessForbiddenError(err)) return 'forbidden';
   // Before the bad-request check: OpenAI-compat context errors arrive as
   // "API error 400: This model's maximum context length is …", which the
@@ -760,6 +766,25 @@ export function exhaustedRetryError(lastError: any, maxRetries?: number, ctx?: E
       code: 'model_not_found',
       message: `Every routed provider reports the model as not found or removed upstream (${attempts.length} attempt(s))` +
         `${budgetNote}. The catalog entry looks stale; pick another model or call /v1/models for the available list.` +
+        `${trail} Last error: ${safeLastError}`,
+    };
+  }
+
+  // Every attempt died on a no-channel 5xx (AgentRouter "无可用渠道"): the routed
+  // providers have no available channel for the model RIGHT NOW — a temporary,
+  // provider-side capacity condition, not a missing model. Render 503
+  // service_unavailable so the client retries later (or routes elsewhere) instead
+  // of reading a lying 404 "stale catalog entry" and abandoning the model. This is
+  // the aggregate-unanimity counterpart to the degraded-400 body below.
+  if (everyAttempt('upstream_unavailable')) {
+    return {
+      kind: 'unavailable',
+      status: 503,
+      type: 'service_unavailable',
+      code: 'upstream_no_channel',
+      message: `The routed provider(s) report the model has no available channel right now ` +
+        `(temporary provider-side capacity, not a missing model) across all ${attempts.length} attempt(s)` +
+        `${budgetNote}. Retry later or route to another provider.` +
         `${trail} Last error: ${safeLastError}`,
     };
   }

@@ -23,7 +23,7 @@ import {
   type AttemptErrorClass,
   type FallbackHooks,
 } from '../../lib/fallback-loop.js';
-import { isContextTooLargeError } from '../../lib/error-classify.js';
+import { isContextTooLargeError, isModelNotFoundError, isRetryableError, isUpstreamNoChannelError, modelRetirementSignal } from '../../lib/error-classify.js';
 import { setCooldown } from '../../services/ratelimit.js';
 import type { RouteResult } from '../../services/router.js';
 
@@ -449,5 +449,101 @@ describe('runFallbackLoop renders honest exhaustion bodies', () => {
     expect(lastError).toBeNull();
     expect(exhaustion.status).toBe(503);
     expect(exhaustion.code).toBe('no_providers_configured');
+  });
+});
+
+// ── Upstream no-channel / capacity 5xx vs. model-not-found ────────────────────
+// AgentRouter (the Responses upstream) answers a model that currently has no
+// available channel in its group with an HTTP 503 whose message carries the
+// word "无可用渠道" — a CAPACITY condition, not a removed model. Before the
+// isUpstreamNoChannelError split, isModelNotFoundError's "not found" text
+// fallback bucketed that 503 as model_not_found and everyAttempt('model_not_found')
+// exhausted into a client-facing 404 "stale catalog" that a retry-later 503
+// should have been. These tests lock the split.
+describe('upstream no-channel 503 vs. model-not-found', () => {
+  const AGENTROUTER_NO_CHANNEL = Object.assign(
+    new Error(
+      'AgentRouter API error 503: 当前分组 core 下对于模型 gemini-4-neon 无可用渠道 (request id: 0f3a1c2e)',
+    ),
+    { status: 503 },
+  );
+
+  it('classifies a 503 "无可用渠道" as upstream_unavailable, not model_not_found', () => {
+    expect(isModelNotFoundError(AGENTROUTER_NO_CHANNEL)).toBe(false);
+    expect(isUpstreamNoChannelError(AGENTROUTER_NO_CHANNEL)).toBe(true);
+    expect(classifyAttemptError(AGENTROUTER_NO_CHANNEL)).toBe('upstream_unavailable');
+    // It is a transient, fail-over-able capacity condition.
+    expect(isRetryableError(AGENTROUTER_NO_CHANNEL)).toBe(true);
+  });
+
+  it('recognizes the English no-channel phrasings on a 5xx', () => {
+    for (const [msg, status] of [
+      ['no available channel for model gemini-4-neon in group core', 503],
+      ['no available providers for model gemini-4-neon', 503],
+      ['group core has no channel for gemini-4-neon', 500],
+    ]) {
+      const err = Object.assign(new Error(msg), { status });
+      expect(isUpstreamNoChannelError(err)).toBe(true);
+      expect(classifyAttemptError(err)).toBe('upstream_unavailable');
+    }
+  });
+
+  it('does not flag a no-channel phrase without a 5xx status', () => {
+    // A 200/4xx body merely quoting the phrase is not capacity.
+    expect(isUpstreamNoChannelError(new Error('no available channel'))).toBe(false);
+    expect(isUpstreamNoChannelError(Object.assign(new Error('no available channel'), { status: 404 }))).toBe(false);
+    // A bare 503 with no no-channel wording stays the generic upstream family.
+    expect(isUpstreamNoChannelError(Object.assign(new Error('Bad Gateway'), { status: 503 }))).toBe(false);
+    expect(classifyAttemptError(Object.assign(new Error('Bad Gateway'), { status: 503 }))).toBe('upstream_error');
+  });
+
+  it('a genuine 404 / "no endpoints found" (no 5xx) is still model_not_found', () => {
+    expect(isModelNotFoundError(new Error('no endpoints found'))).toBe(true);
+    expect(isModelNotFoundError(Object.assign(new Error('model not found'), { status: 404 }))).toBe(true);
+    expect(classifyAttemptError(new Error('OpenRouter API error 404: Provider returned error'))).toBe('model_not_found');
+  });
+
+  it('a 5xx that leans on a "not found" wording no longer classifies as model_not_found', () => {
+    // The very bug: a 503 whose body says "no endpoints found" must stay capacity.
+    const err = Object.assign(new Error('API error 503: no endpoints found for gemini-4-neon'), { status: 503 });
+    expect(isModelNotFoundError(err)).toBe(false);
+    expect(classifyAttemptError(err)).toBe('upstream_error');
+  });
+
+  it('modelRetirementSignal still returns null for the Chinese 503 (no auto-retire)', () => {
+    expect(modelRetirementSignal(AGENTROUTER_NO_CHANNEL)).toBeNull();
+  });
+
+  it('all attempts upstream_unavailable → exhausted 503, not 404', () => {
+    const body = exhaustedRetryError(AGENTROUTER_NO_CHANNEL, 20, {
+      attempts: record(['upstream_unavailable', 'upstream_unavailable']),
+    });
+    expect(body.status).toBe(503);
+    expect(body.kind).toBe('unavailable');
+    expect(body.type).toBe('service_unavailable');
+    expect(body.code).toBe('upstream_no_channel');
+    expect(body.message).toContain('no available channel');
+    expect(body.message).toContain('Attempt trail:');
+    expect(body.message).toContain('Last error:');
+    expect(body.retryAtMs).toBeUndefined();
+  });
+
+  it('a mix of upstream_unavailable and model_not_found falls through to 502 (unanimity is required for either terminal)', () => {
+    // everyAttempt('upstream_unavailable') and everyAttempt('model_not_found')
+    // both require FULL unanimity; a mixed pool is not a promise of either, so it
+    // renders the generic upstream 502 rather than guessing.
+    const body = exhaustedRetryError(AGENTROUTER_NO_CHANNEL, 20, {
+      attempts: record(['upstream_unavailable', 'model_not_found']),
+    });
+    expect(body.status).toBe(502);
+    expect(body.code).toBe('upstream_failed');
+  });
+
+  it('a mix of upstream_unavailable and a generic upstream_error falls through to 502', () => {
+    const body = exhaustedRetryError(Object.assign(new Error('Bad Gateway'), { status: 502 }), 20, {
+      attempts: record(['upstream_unavailable', 'upstream_error']),
+    });
+    expect(body.status).toBe(502);
+    expect(body.code).toBe('upstream_failed');
   });
 });

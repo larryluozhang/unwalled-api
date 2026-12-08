@@ -28,6 +28,12 @@ export function isRetryableError(err: any): boolean {
     || msg.includes('econnrefused') || msg.includes('econnreset')
     || msg.includes('fetch failed')    // undici transport error (proxy down, DNS, TLS, etc.)
     || msg.includes('503') || msg.includes('unavailable')
+    // A no-channel 503 (AgentRouter's "无可用渠道", etc.): the model has no
+    // available channel in this group RIGHT NOW — a capacity condition, not a
+    // missing model, so fail over to the next candidate. Already retryable via
+    // the 503 rule above when a status/marker is present; this catches the
+    // phrasings that carry no numeric status and rely on the wording alone.
+    || isUpstreamNoChannelError(err)
     // Provider marks the hosted deployment itself as sick (NVIDIA NIM's
     // "DEGRADED function cannot be invoked" arrives as a 400, #522). The
     // 'api error 400' rule below already catches the NIM shape; this keeps
@@ -534,8 +540,54 @@ export function isModelNotFoundError(err: any): boolean {
   // added for #339 (Ollama Cloud "Gone"); prefer the structured status when present.
   if (err?.status === 404 || err?.status === 410) return true;
   const msg = (err?.message ?? '').toLowerCase();
+  // A 5xx is upstream CAPACITY, not a missing model — even when the body leans on
+  // a "not found" / "no endpoints found" wording (a load balancer that cannot find
+  // a channel for the model right now). Only an explicit end-of-life phrase still
+  // reads as a permanently-removed model here; see modelRetirementSignal, which is
+  // the conservative home for end-of-life verdicts. Before this guard, AgentRouter
+  // answered "503: 无可用渠道" and the bare "not found" substring below bucketed
+  // a capacity 503 as model_not_found, which exhausted into a client-facing 404.
+  const status = typeof err?.status === 'number' ? err.status : 0;
+  if (status >= 500 && status <= 599 && !END_OF_LIFE_PHRASES.some(phrase => msg.includes(phrase))) return false;
   return msg.includes('404') || msg.includes('not found') || msg.includes('no endpoints found')
     || msg.includes('410') || msg.includes('gone');
+}
+
+// ── Upstream no-channel / capacity 5xx ─────────────────────────────────────────
+// A 5xx — 503 in practice — whose body says the model has NO AVAILABLE channel or
+// provider in the CURRENT routing group right now. Observed live on AgentRouter
+// (the Responses upstream): "AgentRouter API error 503: 当前分组 core 下对于模型
+// gemini-4-neon 无可用渠道 (request id: …)". This is upstream capacity/routing,
+// NOT a missing model: the same model is served by another group the moment a
+// channel frees up, so it must not bench as model_not_found (which exhausts into a
+// client-facing 404 "stale catalog") nor auto-retire. It IS retryable — the next
+// candidate or a later retry may have a channel — so isRetryableError routes past
+// it, and when EVERY attempt dies this way the exhaustion ladder renders an honest
+// 503 instead of a lying 404.
+//
+// Requires BOTH a 5xx status and a no-channel phrase: a bare 503 (a generic
+// capacity blip) stays the plain upstream_error family, and a 200/4xx body that
+// merely QUOTES "no available channel" in prose must not be re-bucketed. 404/410
+// never match here — those are isModelNotFoundError's permanent-removal territory.
+const UPSTREAM_NO_CHANNEL_PHRASES = [
+  '无可用渠道', // AgentRouter's Chinese wording: "… 对于模型 X 无可用渠道"
+  'no available channel',
+  'no available channels',
+  'no channel available',
+  'no available provider',
+  'no available providers',
+  'no provider available',
+  'no providers available',
+  'none available in group',
+  'has no available channel',
+  'has no channel',
+];
+
+export function isUpstreamNoChannelError(err: any): boolean {
+  const status = typeof err?.status === 'number' ? err.status : 0;
+  if (status < 500 || status > 599) return false;
+  const msg = (err?.message ?? '').toLowerCase();
+  return UPSTREAM_NO_CHANNEL_PHRASES.some(phrase => msg.includes(phrase));
 }
 
 // A 403 Forbidden returned for a specific model behind an otherwise-valid key.
