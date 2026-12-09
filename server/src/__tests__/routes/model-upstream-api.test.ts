@@ -24,6 +24,7 @@ function insertAgentrouterModel(modelId: string): number {
 }
 
 function deleteAgentrouterModel(modelId: string): void {
+  getDb().prepare("DELETE FROM fallback_config WHERE model_db_id IN (SELECT id FROM models WHERE platform = 'agentrouter' AND model_id = ?)").run(modelId);
   getDb().prepare("DELETE FROM models WHERE platform = 'agentrouter' AND model_id = ?").run(modelId);
   getDb().prepare("DELETE FROM model_overrides WHERE platform = 'agentrouter' AND model_id = ?").run(modelId);
 }
@@ -164,6 +165,14 @@ describe('upstream wire API (che.46)', () => {
       const item = listed.body.find((m: any) => m.id === id);
       expect(item.upstreamApi).toBe('chat');
       expect(item.overrideFields).toContain('upstreamApi');
+
+      // The model detail page is built from /api/fallback, not /api/models:
+      // when that payload omitted the pin, a saved wire rendered as "follow the
+      // platform default" on the very page that set it.
+      getDb().prepare('INSERT OR IGNORE INTO fallback_config (model_db_id, priority, enabled) VALUES (?, 1, 1)').run(id);
+      const chain = await request(app, 'GET', '/api/fallback');
+      const entry = chain.body.find((m: any) => m.modelDbId === id);
+      expect(entry.upstreamApi).toBe('chat');
     } finally {
       deleteAgentrouterModel('gemini-4-test-api');
     }
