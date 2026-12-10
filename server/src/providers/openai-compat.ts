@@ -26,6 +26,8 @@ import {
 } from '../lib/responses-upstream.js';
 import { streamStallTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveUpstreamApi } from '../lib/upstream-api.js';
+import { platformStreamMode } from '../lib/upstream-stream-mode.js';
+import { wholeToChunks } from '../lib/whole-to-chunks.js';
 
 /** Hosts that ARE Moonshot's OpenAI-compatible API (api.moonshot.ai,
  * api.moonshot.cn, api.kimi.com and their subdomains). */
@@ -425,6 +427,19 @@ export class OpenAICompatProvider extends BaseProvider {
     options?: CompletionOptions,
     quotaContext?: QuotaObservationContext,
   ): AsyncGenerator<ChatCompletionChunk> {
+    // whole-request stream mode (che.48): some relay upstreams advertise a
+    // streaming endpoint that never delivers content chunks, but answer a
+    // plain non-streamed request fine. In that mode ask for the whole response
+    // through the same chatCompletion() this instance already uses for the
+    // non-streaming path — it owns wire selection, message cleanup,
+    // normalizeChoices and the _routed_via + quota observations — and replay it
+    // as the chunk stream the caller asked for. chatCompletion() never sends
+    // stream_options, so we cannot leak one upstream.
+    if (platformStreamMode(this.platform) === 'whole') {
+      const data = await this.chatCompletion(apiKey, messages, modelId, options, quotaContext);
+      yield* wholeToChunks(data, modelId);
+      return;
+    }
     if (this.routesThroughResponses(modelId)) {
       yield* this.streamResponsesCompletion(apiKey, messages, modelId, options, quotaContext);
       return;

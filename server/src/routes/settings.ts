@@ -28,6 +28,7 @@ import {
 import { getHeadroomThresholds, setHeadroomThresholds, getTaskWeightShare, setTaskWeightShare } from '../services/router.js';
 import { MCP_ENABLED_SETTING, isMcpServerEnabled } from './mcp.js';
 import { AGENTROUTER_UPSTREAM_API_SETTING, platformDefaultUpstreamApi } from '../lib/upstream-api.js';
+import { AGENTROUTER_STREAM_MODE_SETTING, platformStreamMode } from '../lib/upstream-stream-mode.js';
 import { z } from 'zod';
 import { getAppVersion } from '../lib/app-version.js';
 import {
@@ -323,6 +324,32 @@ settingsRouter.put('/upstream-api', (req: Request, res: Response) => {
     setSetting(AGENTROUTER_UPSTREAM_API_SETTING, parsed.data.agentrouter);
   }
   res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter') });
+});
+
+// The AgentRouter platform default stream mode (che.48). Some relay upstreams
+// advertise a streaming endpoint that never delivers content chunks but answer
+// a plain request fine; this setting switches those upstreams to whole-request
+// mode ('whole'), where we ask for one response and locally replay it as the
+// SSE chunk stream the client expected. 'ask' (default) keeps asking for a real
+// stream. Runtime tunable — no restart, no rebuild.
+settingsRouter.get('/stream-mode', (_req: Request, res: Response) => {
+  res.json({ agentrouter: platformStreamMode('agentrouter') });
+});
+
+const streamModePutSchema = z.object({
+  agentrouter: z.enum(['ask', 'whole']).optional(),
+});
+
+settingsRouter.put('/stream-mode', (req: Request, res: Response) => {
+  const parsed = streamModePutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'agentrouter must be "ask" or "whole"', type: 'invalid_request_error' } });
+    return;
+  }
+  if (parsed.data.agentrouter !== undefined) {
+    setSetting(AGENTROUTER_STREAM_MODE_SETTING, parsed.data.agentrouter);
+  }
+  res.json({ agentrouter: platformStreamMode('agentrouter') });
 });
 
 // Get the unified output-token cap ('off' = disabled, 'auto' = 32768, or an

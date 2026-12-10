@@ -353,6 +353,52 @@ function UpstreamApiRows({ active }: { active: boolean }) {
   )
 }
 
+// Stream mode per platform (che.48). Some relay upstreams advertise a streaming
+// endpoint that never delivers content chunks but answer a plain request fine;
+// 'whole' makes us ask for one response and locally replay it as the SSE stream
+// the client expected. Runtime setting, so a broken relay never needs a source
+// edit or a redeploy.
+type PlatformStreamMode = { agentrouter: 'ask' | 'whole' }
+
+function StreamModeRows({ active }: { active: boolean }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const { data, error } = useQuery<PlatformStreamMode>({
+    queryKey: ['stream-mode'],
+    queryFn: () => apiFetch('/api/settings/stream-mode'),
+    enabled: active,
+  })
+  const save = useMutation({
+    mutationFn: (patch: Partial<PlatformStreamMode>) =>
+      apiFetch<PlatformStreamMode>('/api/settings/stream-mode', { method: 'PUT', body: JSON.stringify(patch) }),
+    onSuccess: result => queryClient.setQueryData(['stream-mode'], result),
+  })
+  return (
+    <>
+      <p className="mt-6 mb-1 flex items-center gap-1.5 text-sm font-medium">
+        {t('settings.streamModeHeading')}
+        <InfoHint text={t('settings.streamModeHint')} />
+      </p>
+      <Row
+        label="AgentRouter"
+        control={
+          <OptionBar
+            ariaLabel="AgentRouter stream mode"
+            value={data?.agentrouter ?? 'ask'}
+            onValueChange={agentrouter => save.mutate({ agentrouter })}
+            options={[
+              { value: 'ask', label: t('settings.streamModeAsk') },
+              { value: 'whole', label: t('settings.streamModeWhole') },
+            ]}
+          />
+        }
+      />
+      {error != null && <p className="mt-4 text-xs text-destructive">{String(error)}</p>}
+      {save.isError && <p className="mt-4 text-xs text-destructive">{t('common.error')}</p>}
+    </>
+  )
+}
+
 function AuditSection({ active }: { active: boolean }) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
@@ -727,6 +773,7 @@ function GeneralSection({ active }: { active: boolean }) {
       />
       <UpdateChecker active={active} />
       <UpstreamApiRows active={active} />
+      <StreamModeRows active={active} />
     </>
   )
 }
