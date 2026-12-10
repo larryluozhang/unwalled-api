@@ -188,7 +188,11 @@
     "redactPersonalHint": "Mask emails, phone numbers, ID cards, bank cards, ssh user@host. Order ids, UUIDs and request ids are never masked.",
     "privacyFootnote": "Reversible: the same value maps to the same placeholder across requests (cache prefixes stay valid); values are held in memory only. This build is the rule layer (regex + field-name awareness); NER-based name/address detection is planned. Existing chains keep their current behavior.",
     "upstreamApiHeading": "Upstream endpoint (platform default)",
-    "upstreamApiHint": "Models without their own endpoint pin use this. AgentRouter's roster mixes both wires: gpt-6.x → /v1/responses, gemini-4.x → /v1/chat/completions."
+    "upstreamApiHint": "Models without their own endpoint pin use this. AgentRouter's roster mixes both wires: gpt-6.x → /v1/responses, gemini-4.x → /v1/chat/completions.",
+    "streamModeHeading": "Upstream streaming (platform default)",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients, so agents that only stream still work. Only for AgentRouter.",
+    "streamModeAsk": "Stream (default)",
+    "streamModeWhole": "Ask whole, then replay"
   },
   "models": {
     "title": "Model",

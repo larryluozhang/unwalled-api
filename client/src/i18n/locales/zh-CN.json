@@ -188,7 +188,11 @@
     "redactPersonalHint": "识别并打码邮箱、手机号、身份证、银行卡、ssh user@host。订单号、UUID、request id 等不会误伤。",
     "privacyFootnote": "可逆映射：同一值在任何请求里都是同一占位符，缓存前缀仍有效；值只存内存。本版为规则层（正则+字段名感知），中文姓名/地址等需 NER 模型的识别留待后续。默认不改变任何现有链的行为。",
     "upstreamApiHeading": "上游端点（平台默认）",
-    "upstreamApiHint": "平台里没有单独指定端点的模型走这里。AgentRouter 的模型阵容混用两套接口，按模型族各设各的：gpt-6.x → /v1/responses，gemini-4.x → /v1/chat/completions。"
+    "upstreamApiHint": "平台里没有单独指定端点的模型走这里。AgentRouter 的模型阵容混用两套接口，按模型族各设各的：gpt-6.x → /v1/responses，gemini-4.x → /v1/chat/completions。",
+    "streamModeHeading": "上游流式（平台默认）",
+    "streamModeHint": "部分中转对 stream:true 返回 200 却没有任何内容块。选「整包请求」时网关改为一次性请求，再把结果回放成流给客户端，只发流式的 agent 也能正常用。仅对 AgentRouter 生效。",
+    "streamModeAsk": "流式（默认）",
+    "streamModeWhole": "整包请求后回放"
   },
   "models": {
     "title": "模型",
