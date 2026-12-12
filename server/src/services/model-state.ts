@@ -18,6 +18,9 @@ export interface ModelOverridePatch {
   /** the upstream wire pin ('' = follow the platform default); stored here
    *  because it must survive a catalog sync the way every other field does. */
   upstreamApi?: '' | 'chat' | 'responses';
+  /** the upstream stream mode pin ('' = follow the platform default); stored
+   *  here for the same reason as upstreamApi. */
+  streamMode?: '' | 'ask' | 'whole';
   enabled?: boolean;
 }
 
@@ -37,6 +40,7 @@ const OVERRIDE_COLUMNS: Record<keyof ModelOverridePatch, string> = {
   supportsVision: 'supports_vision',
   supportsTools: 'supports_tools',
   upstreamApi: 'upstream_api',
+  streamMode: 'stream_mode',
   enabled: 'enabled',
 };
 

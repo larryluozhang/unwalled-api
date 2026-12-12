@@ -58,7 +58,7 @@ const CARRIED_COLUMNS = [
   'id', 'platform', 'model_id', 'display_name', 'intelligence_rank', 'speed_rank',
   'size_label', 'rpm_limit', 'rpd_limit', 'tpm_limit', 'tpd_limit',
   'monthly_token_budget', 'context_window', 'enabled', 'supports_vision', 'key_id',
-  'supports_tools', 'paid_input_per_m', 'paid_output_per_m', 'source', 'upstream_api',
+  'supports_tools', 'paid_input_per_m', 'paid_output_per_m', 'source', 'upstream_api', 'stream_mode',
 ].join(', ');
 
 // A column this table gained AFTER this migration must survive the rebuild too,
@@ -89,6 +89,26 @@ function childTablesOfModels(db: Db): string[] {
 }
 
 function rebuildModels(db: Db, extraColumns: string, unique: string): void {
+  // Columns gained after this migration live in the source table but not in the
+  // CREATE below, and copying one the rebuilt table lacks fails the INSERT
+  // ("no column named stream_mode"). Parse the column names out of MODELS_COLUMNS
+  // instead of the DDL, and take the missing declarations from pragma_table_info —
+  // the rebuilt table gains them as-is, so a later ALTER is carried either way
+  // (`up` from a legacy table, or `down` from a table that already ran `up`).
+  const declaredColumns = new Set(
+    (MODELS_COLUMNS.match(/^[ \t]+(\w+)[ \t]/gm) ?? []).map(line => line.trim().split(/\s+/)[0]),
+  );
+  const liveNames = (db.prepare("SELECT name FROM pragma_table_info('models')").all() as { name: string }[])
+    .map(c => c.name);
+  const carriedDecls = liveNames
+    .filter(name => !declaredColumns.has(name) && name !== 'endpoint_scope')
+    .map(name => {
+      const row = db.prepare(
+        "SELECT type, \"notnull\", dflt_value FROM pragma_table_info('models') WHERE name = ?",
+      ).get(name) as { type: string; notnull: number; dflt_value: string | null };
+      const dflt = row.dflt_value;
+      return `${name} ${row.type}${row.notnull ? ' NOT NULL' : ''}${dflt != null ? ` DEFAULT ${dflt}` : ''}`;
+    });
   const copiedColumns = carriedColumnsFor(db);
   const children = childTablesOfModels(db);
   // AUTOINCREMENT's high-water mark. DROP TABLE takes the sqlite_sequence row
@@ -105,7 +125,7 @@ function rebuildModels(db: Db, extraColumns: string, unique: string): void {
   }
 
   db.exec(`
-    CREATE TABLE models_endpoint_identity (${MODELS_COLUMNS}${extraColumns},
+    CREATE TABLE models_endpoint_identity (${MODELS_COLUMNS}${extraColumns}${carriedDecls.map(d => `,\n      ${d}`).join('')},
       ${unique}
     );
     INSERT INTO models_endpoint_identity (${copiedColumns})

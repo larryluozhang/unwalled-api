@@ -402,14 +402,14 @@ function ProviderSettingsRow({
   const {
     modelDbId, displayName, contextWindow, intelligenceRank, speedRank, sizeLabel,
     rpmLimit, rpdLimit, tpmLimit, tpdLimit, supportsVision, supportsTools, enabled,
-    upstreamApi,
+    upstreamApi, streamMode,
   } = model
   const source: ModelSettingsSource = useMemo(() => ({
     displayName, contextWindow, intelligenceRank, speedRank, sizeLabel,
     rpmLimit, rpdLimit, tpmLimit, tpdLimit, supportsVision, supportsTools, enabled,
-    upstreamApi,
+    upstreamApi, streamMode,
   }), [displayName, contextWindow, intelligenceRank, speedRank, sizeLabel, rpmLimit, rpdLimit,
-    tpmLimit, tpdLimit, supportsVision, supportsTools, enabled, upstreamApi])
+    tpmLimit, tpdLimit, supportsVision, supportsTools, enabled, upstreamApi, streamMode])
 
   const [form, setForm] = useState(() => modelSettingsForm(source))
   useEffect(() => setForm(modelSettingsForm(source)), [modelDbId, source])
@@ -499,6 +499,21 @@ function ProviderSettingsRow({
                 <SelectItem value="">{t('models.upstreamApiDefault')}</SelectItem>
                 <SelectItem value="responses">/v1/responses</SelectItem>
                 <SelectItem value="chat">/v1/chat/completions</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+        )}
+        {model.platform === 'agentrouter' && (
+          <label className="col-span-2 space-y-1 text-xs text-muted-foreground sm:col-span-3 md:col-span-1" title={t('models.streamModeHint')}>
+            <FieldLabel text={t('models.streamMode')} overridden={overridden.has('streamMode')} />
+            <Select value={form.streamMode} onValueChange={value => setField('streamMode', (value ?? '') as '' | 'ask' | 'whole')}>
+              <SelectTrigger className="w-full" aria-label={t('models.streamMode')}>
+                <SelectValue placeholder={t('models.streamModeDefault')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">{t('models.streamModeDefault')}</SelectItem>
+                <SelectItem value="ask">{t('models.streamModeAsk')}</SelectItem>
+                <SelectItem value="whole">{t('models.streamModeWhole')}</SelectItem>
               </SelectContent>
             </Select>
           </label>

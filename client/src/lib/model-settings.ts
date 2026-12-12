@@ -14,6 +14,7 @@ export type RankField = typeof RANK_FIELDS[number]
 export type LimitField = typeof LIMIT_FIELDS[number]
 export type NumericField = RankField | LimitField | 'contextWindow'
 export type EditableField = NumericField | 'displayName' | 'sizeLabel' | 'supportsVision' | 'supportsTools' | 'upstreamApi'
+  | 'streamMode'
 
 export const RANK_MIN = 1
 export const RANK_MAX = 1000
@@ -41,6 +42,9 @@ export type ModelSettingsForm = {
   fallbackEnabled: boolean
   // '' = follow the platform default (the model page renders a "default" item).
   upstreamApi: '' | 'chat' | 'responses'
+  // '' = follow the platform default; 'whole' asks upstream in one piece and
+  // replays the answer as chunks (relays whose SSE delivers nothing).
+  streamMode: '' | 'ask' | 'whole'
 }
 
 // The PATCH body — only the fields the user actually changed. Every field the
@@ -61,6 +65,7 @@ export type ModelSettingsPatch = {
   supportsVision?: boolean
   supportsTools?: boolean
   upstreamApi?: 'chat' | 'responses' | null
+  streamMode?: 'ask' | 'whole' | null
   fallbackEnabled?: boolean
 }
 
@@ -78,6 +83,7 @@ export type ModelSettingsSource = {
   supportsVision: boolean
   supportsTools: boolean
   upstreamApi?: 'chat' | 'responses' | null
+  streamMode?: 'ask' | 'whole' | null
   enabled: boolean
 }
 
@@ -128,6 +134,7 @@ export function modelSettingsForm(model: ModelSettingsSource): ModelSettingsForm
     supportsTools: model.supportsTools,
     fallbackEnabled: model.enabled,
     upstreamApi: model.upstreamApi ?? '',
+    streamMode: model.streamMode ?? '',
   }
 }
 
@@ -158,6 +165,7 @@ export function reviewModelSettings(
     supportsVision: false,
     supportsTools: false,
     upstreamApi: false,
+    streamMode: false,
   }
 
   // Only the changed fields go on the wire. An unparseable field reads as
@@ -176,6 +184,7 @@ export function reviewModelSettings(
   if (form.supportsVision !== model.supportsVision) changes.supportsVision = form.supportsVision
   if (form.supportsTools !== model.supportsTools) changes.supportsTools = form.supportsTools
   if (form.upstreamApi !== (model.upstreamApi ?? '')) changes.upstreamApi = form.upstreamApi || null
+  if (form.streamMode !== (model.streamMode ?? '')) changes.streamMode = form.streamMode || null
   if (form.fallbackEnabled !== model.enabled) changes.fallbackEnabled = form.fallbackEnabled
 
   const anyInvalid = Object.values(invalid).some(Boolean)

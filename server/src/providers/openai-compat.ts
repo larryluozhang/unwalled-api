@@ -26,7 +26,7 @@ import {
 } from '../lib/responses-upstream.js';
 import { streamStallTimeoutMs } from '../lib/provider-timeout.js';
 import { resolveUpstreamApi } from '../lib/upstream-api.js';
-import { platformStreamMode } from '../lib/upstream-stream-mode.js';
+import { resolveStreamMode } from '../lib/upstream-stream-mode.js';
 import { wholeToChunks } from '../lib/whole-to-chunks.js';
 
 /** Hosts that ARE Moonshot's OpenAI-compatible API (api.moonshot.ai,
@@ -435,7 +435,7 @@ export class OpenAICompatProvider extends BaseProvider {
     // normalizeChoices and the _routed_via + quota observations — and replay it
     // as the chunk stream the caller asked for. chatCompletion() never sends
     // stream_options, so we cannot leak one upstream.
-    if (platformStreamMode(this.platform) === 'whole') {
+    if (resolveStreamMode(this.platform, modelId) === 'whole') {
       const data = await this.chatCompletion(apiKey, messages, modelId, options, quotaContext);
       yield* wholeToChunks(data, modelId);
       return;

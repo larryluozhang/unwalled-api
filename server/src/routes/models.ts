@@ -16,6 +16,7 @@ import { getActiveProfileId } from '../services/profile-models.js';
 import { endpointScopeOfKey, qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { recordCustomModelTombstone } from '../services/custom-model-tombstone.js';
 import { supportsPerModelUpstreamApi } from '../lib/upstream-api.js';
+import { supportsPerModelStreamMode } from '../lib/upstream-stream-mode.js';
 
 export const modelsRouter = Router();
 
@@ -39,6 +40,9 @@ const modelUpdateSchema = z.object({
   // The upstream wire this model speaks (che.46). null = follow the platform
   // default; only platforms whose roster mixes wires (AgentRouter) accept it.
   upstreamApi: z.enum(['chat', 'responses']).nullable().optional(),
+  // The upstream stream mode this model uses (che.48). null = follow the
+  // platform default; only AgentRouter accepts it.
+  streamMode: z.enum(['ask', 'whole']).nullable().optional(),
   fallbackEnabled: z.boolean().optional(),
 }).strict();
 
@@ -56,6 +60,7 @@ const MODEL_FIELD_COLUMNS: Record<keyof ModelOverridePatch | 'enabled', string> 
   supportsVision: 'supports_vision',
   supportsTools: 'supports_tools',
   upstreamApi: 'upstream_api',
+  streamMode: 'stream_mode',
   enabled: 'enabled',
 };
 
@@ -137,6 +142,14 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
     // null clears the pin back to "follow the platform default".
     (modelPatch as { upstreamApi?: '' | 'chat' | 'responses' }).upstreamApi = modelPatch.upstreamApi ?? '';
   }
+  if (modelPatch.streamMode !== undefined) {
+    if (!supportsPerModelStreamMode(row.platform)) {
+      res.status(400).json({ error: { message: `${row.platform} models do not take a streamMode` } });
+      return;
+    }
+    // null clears the pin back to "follow the platform default".
+    (modelPatch as { streamMode?: '' | 'ask' | 'whole' }).streamMode = modelPatch.streamMode ?? '';
+  }
   const modelKeys = Object.keys(modelPatch) as Array<keyof typeof modelPatch>;
   if (modelKeys.length === 0 && parsed.data.fallbackEnabled === undefined) {
     res.status(400).json({ error: { message: 'No model fields provided' } });
@@ -162,7 +175,7 @@ modelsRouter.patch('/:id', (req: Request, res: Response) => {
           'displayName', 'intelligenceRank', 'speedRank', 'sizeLabel',
           'rpmLimit', 'rpdLimit', 'tpmLimit', 'tpdLimit',
           'monthlyTokenBudget', 'contextWindow', 'supportsVision', 'supportsTools',
-          'upstreamApi',
+          'upstreamApi', 'streamMode',
         ] as const) {
           if (Object.prototype.hasOwnProperty.call(modelPatch, key)) {
             overridePatch[key] = modelPatch[key] as never;
@@ -280,6 +293,7 @@ modelsRouter.get('/', (_req: Request, res: Response) => {
     // The operator's wire pin (che.46); null = follows the platform default.
     // Only platforms with a mixed roster report one.
     upstreamApi: supportsPerModelUpstreamApi(m.platform) ? m.upstream_api || null : null,
+    streamMode: supportsPerModelStreamMode(m.platform) ? m.stream_mode || null : null,
     priority: m.priority,
     fallbackEnabled: m.fallback_enabled === 1,
     // Real provenance from models.source ('catalog' | 'user'). The dashboard's

@@ -316,6 +316,11 @@
     "rerankTab": "重排",
     "upstreamApi": "上游端点",
     "upstreamApiHint": "该模型在其提供方走哪个上游接口。「跟随平台默认」使用平台级设置；AgentRouter 的 gpt-6.x 只认 /v1/responses，gemini-4.x 只认 /v1/chat/completions。",
+    "streamMode": "上游流式方式",
+    "streamModeDefault": "跟随平台默认",
+    "streamModeAsk": "流式（默认）",
+    "streamModeWhole": "整包请求后回放",
+    "streamModeHint": "部分中转对 stream:true 返回 200 却没有任何内容块。选「整包请求后回放」时网关改为一次性请求，再把结果回放成流给客户端，只发流式的 agent 也能正常用。此处优先于平台级设置。",
     "upstreamApiDefault": "跟随平台默认"
   },
   "strategies": {

@@ -6,7 +6,8 @@ import { mintDashboardToken, isGatedApiPath } from '../helpers/auth.js';
 import {
   AGENTROUTER_STREAM_MODE_SETTING,
   platformStreamMode,
-  supportsWholeStreamMode,
+  resolveStreamMode,
+  supportsPerModelStreamMode,
 } from '../../lib/upstream-stream-mode.js';
 
 let dashToken = '';
@@ -60,8 +61,8 @@ describe('platform stream mode resolution (che.48)', () => {
     setSetting(AGENTROUTER_STREAM_MODE_SETTING, 'whole');
     expect(platformStreamMode('agentrouter')).toBe('whole');
     expect(platformStreamMode('groq')).toBe('ask');
-    expect(supportsWholeStreamMode('agentrouter')).toBe(true);
-    expect(supportsWholeStreamMode('groq')).toBe(false);
+    expect(supportsPerModelStreamMode('agentrouter')).toBe(true);
+    expect(supportsPerModelStreamMode('groq')).toBe(false);
   });
 });
 
@@ -187,5 +188,48 @@ describe('provider whole-mode streaming (che.48)', () => {
     }
     expect(capturedBody.stream).toBe(true);
     expect(chunks.length).toBeGreaterThan(0);
+  });
+
+  it('pins one model to whole while its siblings keep streaming (che.48)', async () => {
+    const { OpenAICompatProvider } = await import('../../providers/openai-compat.js');
+    const { getDb } = await import('../../db/index.js');
+    // Platform default stays 'ask': only the broken relay is switched over.
+    setSetting(AGENTROUTER_STREAM_MODE_SETTING, '');
+    const db = getDb();
+    db.prepare("DELETE FROM models WHERE platform = 'agentrouter' AND model_id IN (?, ?)")
+      .run('gemini-4-neon', 'gpt-6.2-sol');
+    const insert = db.prepare(
+      "INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, size_label, enabled, key_id, upstream_api, stream_mode, endpoint_scope) VALUES ('agentrouter', ?, ?, 500, 500, '', 1, NULL, 'chat', ?, '')");
+    insert.run('gemini-4-neon', 'Gemini 4 Neon', 'whole');
+    insert.run('gpt-6.2-sol', 'GPT 6.2 Sol', '');
+    try {
+      expect(resolveStreamMode('agentrouter', 'gemini-4-neon')).toBe('whole');
+      expect(resolveStreamMode('agentrouter', 'gpt-6.2-sol')).toBe('ask');
+      expect(resolveStreamMode('agentrouter', 'gemini-4-carbon')).toBe('ask');
+
+      const provider = new OpenAICompatProvider({
+        platform: 'agentrouter', name: 'AgentRouter', baseUrl: 'https://agentrouter.example.com/v1',
+      });
+      let capturedBody: any = null;
+      vi.spyOn(global, 'fetch').mockImplementation(async (_url: any, init: any) => {
+        capturedBody = JSON.parse(init.body);
+        return {
+          ok: true,
+          json: () => Promise.resolve({
+            id: 'chatcmpl-pin', object: 'chat.completion', created: 1700000000, model: 'gemini-4-neon',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'pinned' }, finish_reason: 'stop' }],
+          }),
+        } as any;
+      });
+      const chunks: any[] = [];
+      for await (const chunk of provider.streamChatCompletion('k', [{ role: 'user', content: 'hi' }], 'gemini-4-neon')) {
+        chunks.push(chunk);
+      }
+      expect(capturedBody.stream).toBeUndefined();
+      expect(chunks[1].choices[0].delta.content).toBe('pinned');
+    } finally {
+      db.prepare("DELETE FROM models WHERE platform = 'agentrouter' AND model_id IN (?, ?)")
+        .run('gemini-4-neon', 'gpt-6.2-sol');
+    }
   });
 });

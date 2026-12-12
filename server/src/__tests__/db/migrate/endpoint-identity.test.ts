@@ -205,8 +205,14 @@ describe('custom model endpoint identity migration', () => {
 
       endpointIdentityUp(db);
       expect(db.prepare('SELECT * FROM models ORDER BY id').all()).toEqual(afterFirstUp);
-      expect((db.prepare("SELECT sql FROM sqlite_master WHERE name = 'models'").get() as { sql: string }).sql)
-        .toBe(schemaAfterFirstUp.sql);
+      // A column a LATER migration added survives this migration's own down/up
+      // round trip: dropping it here would undo a migration whose version row
+      // still says it ran. So the schema comparison is on this migration's
+      // columns (everything `up` itself owns), not on the whole CREATE.
+      const columnsOf = (sql: string) => (sql.match(/^\s+(\w+)\s/gm) ?? []).map(line => line.trim().split(/\s+/)[0]);
+      const schema = (db.prepare("SELECT sql FROM sqlite_master WHERE name = 'models'").get() as { sql: string }).sql;
+      const owned = new Set(columnsOf(schemaAfterFirstUp.sql));
+      expect(columnsOf(schema).filter(c => owned.has(c))).toEqual(columnsOf(schemaAfterFirstUp.sql));
       expect(db.pragma('foreign_key_check')).toEqual([]);
 
       // With a real duplicate on the books, down() has no honest answer.

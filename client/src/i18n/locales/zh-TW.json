@@ -316,6 +316,11 @@
     "rerankTab": "重排",
     "upstreamApi": "Upstream endpoint",
     "upstreamApiHint": "Which upstream API this model speaks on its provider. \"Platform default\" follows the platform-wide setting; AgentRouter serves gpt-6.x only on /v1/responses and gemini-4.x only on /v1/chat/completions.",
+    "streamMode": "Upstream streaming",
+    "streamModeDefault": "Platform default",
+    "streamModeAsk": "Stream (default)",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" makes the gateway request the reply in one piece and replay it as a stream, so agents that only stream keep working. Overrides the platform-wide setting.",
     "upstreamApiDefault": "Platform default"
   },
   "strategies": {

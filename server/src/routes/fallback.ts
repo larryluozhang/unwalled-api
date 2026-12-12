@@ -17,6 +17,7 @@ import { getActiveProfileId } from '../services/profile-models.js';
 import { qualifiedModelMemberId } from '../lib/endpoint-scope.js';
 import { overriddenFieldNames } from '../services/model-state.js';
 import { supportsPerModelUpstreamApi } from '../lib/upstream-api.js';
+import { supportsPerModelStreamMode } from '../lib/upstream-stream-mode.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { logChainConfigChange } from '../lib/chain-audit.js';
 
@@ -147,7 +148,7 @@ const MODEL_COLUMNS = `
            m.speed_rank, m.size_label, m.rpm_limit, m.rpd_limit,
            m.tpm_limit, m.tpd_limit, m.context_window,
            m.monthly_token_budget, m.supports_vision, m.supports_tools,
-           m.upstream_api,
+           m.upstream_api, m.stream_mode,
            m.key_id, m.endpoint_scope, ak.label AS key_label,
            mo.overrides_json IS NOT NULL AS has_overrides,
            mo.overrides_json,
@@ -298,6 +299,7 @@ fallbackRouter.get('/', (req: Request, res: Response) => {
       // THIS payload, so leaving it out made a saved pin render as "follow the
       // platform default" on the very page that set it.
       upstreamApi: supportsPerModelUpstreamApi(r.platform) ? r.upstream_api || null : null,
+      streamMode: supportsPerModelStreamMode(r.platform) ? r.stream_mode || null : null,
       source: r.platform === 'custom' || r.key_id != null ? 'custom' : 'catalog',
       keyId: r.key_id ?? null,
       keyLabel: r.key_label ?? null,
