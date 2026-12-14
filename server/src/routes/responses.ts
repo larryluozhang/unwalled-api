@@ -29,7 +29,7 @@ import {
   traceRouteEvent,
   logRequest,
 } from './proxy.js';
-import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
+import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, shouldUseSameRouteTransientRetry, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
 import { routedViaValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
@@ -793,11 +793,17 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     res.write(`data: ${JSON.stringify({ type: event, sequence_number: seq++, ...payload })}\n\n`);
   };
 
+  const sameRouteTransientRetry = shouldUseSameRouteTransientRetry(
+    groupChain ?? resolvedChain?.chain,
+    !isAutoModel(requestedModelLabel) && preferredModel != null,
+  );
+
   await runFallbackLoop({
     timeBudgetMs: resolvedChain?.timeBudgetMs ?? getActiveProfileTimeBudgetMs(),
     maxRetries: MAX_RETRIES,
     state,
     attemptLog,
+    sameRouteTransientRetry,
     clientGone: () => clientGone,
     abortInFlight: () => hedgeAbort.abort(newHedgeAbortError()),
     route: () => {

@@ -73,6 +73,14 @@ export const FALLBACK_MAX_RETRIES = 20;
 // Multi-candidate chains never set the flag, so the #788 fast platform-skip
 // failover semantics are untouched. Env knobs are read per request so tests
 // and operators can tune without a restart.
+export function shouldUseSameRouteTransientRetry(
+  chain: ReadonlyArray<{ enabled: boolean | number }> | undefined,
+  explicitSingleModel: boolean,
+): boolean {
+  if (chain != null) return chain.filter(r => Boolean(r.enabled)).length === 1;
+  return explicitSingleModel;
+}
+
 export function sameRouteTransientMax(): number {
   const n = parseInt(process.env.FALLBACK_SAME_ROUTE_TRANSIENT_RETRIES ?? '2', 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, 5) : 2;
@@ -886,8 +894,11 @@ function classifyRoutingDiagLine(line: string): RoutingDiagClass {
   // "< estimated" first: the tpm_limit-too-small line also contains 'tpm',
   // which would otherwise misread as a transient window.
   if (l.includes('< estimated')) return 'too_large';
-  if (/no provider registered|no enabled\+healthy key|no usable key|decrypt-error|no-resolved-provider|custom-key-mismatch/.test(l)) return 'config';
+  // Check time-bound limits before config-missing markers: a mixed line like
+  // "custom-key-mismatch:5, cooldown:1" still has a configured key that will
+  // recover once the cooldown expires, so it must map to 429 rather than 503.
   if (/cooldown|rpm|rpd|tpm|tpd|provider-daily-cap|provider-minute-cap|provider-daily-token-cap|key-concurrency/.test(l)) return 'time_bound';
+  if (/no provider registered|no enabled\+healthy key|no usable key|decrypt-error|no-resolved-provider|custom-key-mismatch/.test(l)) return 'config';
   return 'other';
 }
 
@@ -1282,6 +1293,7 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
           transientTransport
           && hooks.sameRouteTransientRetry === true
           && sameRouteRetriesLeft > 0
+          && !hasOtherUsableKey(route.modelDbId, route.keyId, hooks.state.skipKeys)
           && !(hooks.clientGone?.() ?? false)
           && retryBudgetLeftMs > sameRouteBaseMs * 2
         ) {

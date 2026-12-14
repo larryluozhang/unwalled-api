@@ -1659,12 +1659,25 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
   const endpointKeyIds = entry.platform === 'custom' && entry.key_id != null
     ? customEndpointKeyIds(db, entry.key_id)
     : null;
+  // Filter unrelated custom endpoints out before walking so sibling endpoints'
+  // mismatch counts do not pollute skipTally when this endpoint's own key(s)
+  // are merely on cooldown or rate-limited.
+  let candidateKeys = keys;
+  let candidateRanked = ranked;
+  if (endpointKeyIds) {
+    candidateKeys = keys.filter(k => endpointKeyIds.has(k.id));
+    if (candidateKeys.length === 0) {
+      diag?.push(`${label}: ${keys.length} key(s) — custom-key-mismatch:${keys.length}`);
+      return null;
+    }
+    if (ranked) {
+      candidateRanked = ranked.filter(k => endpointKeyIds.has(k.id));
+    }
+  }
 
-  for (let attempt = 0; attempt < keys.length; attempt++) {
-    const key = ranked ? ranked[attempt] : keys[idx % keys.length];
+  for (let attempt = 0; attempt < candidateKeys.length; attempt++) {
+    const key = candidateRanked ? candidateRanked[attempt] : candidateKeys[idx % candidateKeys.length];
     idx++;
-
-    if (endpointKeyIds && !endpointKeyIds.has(key.id)) { note('custom-key-mismatch'); continue; }
 
     const skipId = `${entry.platform}:${entry.model_id}:${key.id}`;
     if (skipKeys?.has(skipId)) { note('already-failed-this-request'); continue; }
@@ -1728,7 +1741,7 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
   // don't get stuck re-trying the same exhausted key first next time.
   roundRobinIndex.set(rrKey, idx);
   const summary = Object.entries(skipTally).map(([r, n]) => `${r}:${n}`).join(', ') || 'no usable key';
-  diag?.push(`${label}: ${keys.length} key(s) — ${summary}`);
+  diag?.push(`${label}: ${candidateKeys.length} key(s) — ${summary}`);
   return null;
 }
 

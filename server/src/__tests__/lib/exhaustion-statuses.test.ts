@@ -310,6 +310,30 @@ describe('routingExhaustionBody (router gave up before any upstream was tried)',
     expect(body.code).toBe('rate_limit_exceeded');
   });
 
+  it('custom-key-mismatch alongside cooldown on the same line → 429 (not 503 no_providers_configured)', () => {
+    const body = routingExhaustionBody({
+      message: 'All models exhausted: 1 route checked (1 rate-limited or on cooldown).',
+      status: 429,
+      diagnostics: [
+        'custom/kimi-for-coding: 6 key(s) — custom-key-mismatch:5, cooldown:1',
+      ],
+    });
+    expect(body.status).toBe(429);
+    expect(body.code).toBe('rate_limit_exceeded');
+  });
+
+  it('pure custom-key-mismatch with no time-bound gate still → 503 no_providers_configured', () => {
+    const body = routingExhaustionBody({
+      message: 'All models exhausted: 1 route checked.',
+      status: 429,
+      diagnostics: [
+        'custom/kimi-for-coding: 5 key(s) — custom-key-mismatch:5',
+      ],
+    });
+    expect(body.status).toBe(503);
+    expect(body.code).toBe('no_providers_configured');
+  });
+
   it('every candidate too small for the request → 413 context_length_exceeded', () => {
     const body = routingExhaustionBody({
       message: 'All models exhausted: 2 routes checked (2 prompt too large for the model).',

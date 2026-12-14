@@ -18,6 +18,7 @@ import {
   runFallbackLoop,
   newFallbackState,
   sameRouteTransientMax,
+  shouldUseSameRouteTransientRetry,
   type FallbackHooks,
 } from '../../lib/fallback-loop.js';
 import type { RouteResult } from '../../services/router.js';
@@ -194,5 +195,13 @@ describe('same-route transient retry (v1.2.13)', () => {
     expect(sameRouteTransientMax()).toBe(0);
     delete process.env.FALLBACK_SAME_ROUTE_TRANSIENT_RETRIES;
     expect(sameRouteTransientMax()).toBe(2); // default
+  });
+
+  it('shouldUseSameRouteTransientRetry enables single-candidate chains and explicit single models', () => {
+    expect(shouldUseSameRouteTransientRetry([{ enabled: 1 }], false)).toBe(true);
+    expect(shouldUseSameRouteTransientRetry([{ enabled: 1 }, { enabled: 0 }], false)).toBe(true);
+    expect(shouldUseSameRouteTransientRetry([{ enabled: 1 }, { enabled: 1 }], true)).toBe(false);
+    expect(shouldUseSameRouteTransientRetry(undefined, true)).toBe(true);
+    expect(shouldUseSameRouteTransientRetry(undefined, false)).toBe(false);
   });
 });

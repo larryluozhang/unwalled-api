@@ -25,7 +25,7 @@ import { logRequest } from '../lib/request-log.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
 import { normalizeIdempotencyKey, hashIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
-import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, exhaustedRetryError, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
+import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, shouldUseSameRouteTransientRetry, exhaustedRetryError, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
 import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, supportedParametersForPlatforms } from '../lib/sampling-params.js';
@@ -1267,11 +1267,16 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   // Legacy /completions is a thin adapter over the shared fallback loop
   // (lib/fallback-loop.ts): the cooldown/skip/penalty/exhaustion machinery is
   // shared; only the text_completion request/stream translation lives here.
+  const sameRouteTransientRetry = shouldUseSameRouteTransientRetry(
+    groupChain ?? resolvedChain?.chain,
+    pinnedModelId != null && preferredModel != null,
+  );
   await runFallbackLoop({
     maxRetries: MAX_RETRIES,
     timeBudgetMs: resolvedChain?.timeBudgetMs ?? getActiveProfileTimeBudgetMs(),
     state,
     attemptLog,
+    sameRouteTransientRetry,
     clientGone: () => clientGone,
     abortInFlight: () => hedgeAbort.abort(newHedgeAbortError()),
     route: () => routeRequest(
@@ -2227,11 +2232,16 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     }
   });
 
+  const sameRouteTransientRetry = shouldUseSameRouteTransientRetry(
+    groupChain ?? resolvedChain?.chain,
+    pinnedModelId != null && preferredModel != null,
+  );
   await runFallbackLoop({
     maxRetries: MAX_RETRIES,
     timeBudgetMs: resolvedChain?.timeBudgetMs ?? getActiveProfileTimeBudgetMs(),
     state,
     attemptLog,
+    sameRouteTransientRetry,
     clientGone: () => clientGone,
     abortInFlight: () => hedgeAbort.abort(newHedgeAbortError()),
     route: () => {
