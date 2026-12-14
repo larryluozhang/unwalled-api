@@ -10,9 +10,9 @@ import type { Db } from '../types.js';
 // additive override for the operator who needs to switch a single model while
 // the key keeps streaming.
 //
-// '' = follow the model/key default (see lib/stream-mode.ts), 'ask' | 'whole'
-// pins this row. Recorded on the key row so an operator edit survives catalog
-// syncs.
+// '' = follow the model/key default (see lib/upstream-stream-mode.ts), 'ask' |
+// 'whole' pins this row. Recorded on the key row so an operator edit survives
+// catalog syncs.
 export function up(db: Db): void {
   const has = db.prepare("SELECT 1 FROM pragma_table_info('api_keys') WHERE name='stream_mode'").get();
   if (!has) db.exec("ALTER TABLE api_keys ADD COLUMN stream_mode TEXT NOT NULL DEFAULT ''");

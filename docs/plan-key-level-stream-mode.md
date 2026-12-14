@@ -140,11 +140,15 @@ Provider 实例按平台注册（`server/src/providers/index.ts`），`streamCha
 
 ### 与方案的偏差
 
-- 无功能偏差。三处值得记录的细节：
+- 无功能偏差。两处值得记录的细节：
   - 迁移 `down()` 取 agentrouter key 行「任一非空值」折算回 settings（而非严格众数）——实际实现与原方案措辞一致。
-  - `module-purity.test.ts` 与 `roundtrip.test.ts` 为**既有失败**（见下），本段不改它们；`whole-to-chunks.ts`/`empty-content.ts`
-    及两个 stream-mode 迁移文件未被这两个维护型测试收录，是合同 A 遗留，建议后续补。
-  - 方案第 6 节提到的「新增迁移测试」落在既有 `roundtrip.test.ts` 的迁移清单断言上；该测试因清单滞后而持续失败（基线即失败），未在本段内修复。
+  - 方案第 6 节提到的「新增迁移测试」落在既有 `roundtrip.test.ts` 的迁移清单断言上。
+- **收尾后由主会话补的两处维护型登记**（合同 D 曾把它们判为既有失败，复核后确认是本次改动引入）：
+  - `server/src/__tests__/lib/module-purity.test.ts` — 把 `empty-content.ts`（che.42/43）与
+    `whole-to-chunks.ts`（che.48/49）登记进 `PURE_MODULES`。两者确实是纯函数模块，守卫测试报的正是它们没被归类。
+  - `server/src/__tests__/db/migrate/roundtrip.test.ts` — 迁移清单补上
+    `20261211_000001_model_stream_mode.ts` 与 `20261214_000001_key_stream_mode.ts`。
+  - 补后三文件（module-purity / roundtrip / stream-mode）32 条全绿。
 
 ### 测试结果（server 全量）
 
@@ -156,14 +160,15 @@ module-purity、roundtrip、agentrouter-platform-401、router-key-bandit 等非 
 
 | 失败测试 | 基线 che.48 | 本次 che.49 | 性质 |
 | --- | --- | --- | --- |
-| proxy-restore ×2、proxy.test ×8、settings-proxy ×1、compression ×1 | 失败 | 失败 | proxy/compression 环境类既有失败 |
-| module-purity（empty-content/whole-to-chunks 未入 PURE_MODULES） | 失败 | 失败 | 既有维护型失败（che.41 后新增文件未收录） |
-| roundtrip（迁移清单缺 stream-mode 迁移） | 失败 | 失败 | 既有维护型失败（基线缺 20261211；本次多缺 20261214） |
+| proxy-restore ×2、proxy.test ×8、settings-proxy ×1 | 失败 | 失败 | 环境类既有失败（已用 `git stash` 对照确认：无本次改动同样失败） |
+| module-purity（empty-content/whole-to-chunks 未入 PURE_MODULES） | 失败 | **通过** | 本次登记后修复 |
+| roundtrip（迁移清单缺 stream-mode 迁移） | 失败 | **通过** | 本次补清单后修复 |
 | agentrouter-platform 401（5s 超时） | 失败 | 失败 | 网络/超时类既有失败 |
 | router-key-bandit「无数据时仍探索」 | 失败 | **通过** | flaky（本次孤立跑 5/5 通过） |
 | fallback-loop-hedge「预算耗尽中止」 | 通过 | **失败** | flaky（本次孤立跑 5/5 通过） |
 
-结论：**本次改动未引入任何新失败**。stream-mode.test.ts（11 条）与 /api/keys、/api/settings/stream-mode 相关用例全绿。
+结论：**本次改动未引入任何新失败；并把两条由本代际引入的维护型失败修好了**（module-purity、roundtrip）。
+stream-mode.test.ts（11 条）与 /api/keys 相关用例全绿。
 两条抖动（router-key-bandit、fallback-loop-hedge）为负载敏感的时间/随机类测试，孤立运行均通过。
 
 ### 测试结果（client）

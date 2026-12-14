@@ -130,6 +130,8 @@ describe('migration round trip', () => {
         '20261109_000001_profile_key_selection.ts',
         '20261110_000001_profile_cache_affinity.ts',
         '20261209_000001_model_upstream_api.ts',
+        '20261211_000001_model_stream_mode.ts',
+        '20261214_000001_key_stream_mode.ts',
       ]);
     } finally {
       db.close();

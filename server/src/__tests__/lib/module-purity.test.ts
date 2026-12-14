@@ -45,6 +45,13 @@ const PURE_MODULES = [
   // Cache-usage normalization across OpenAI/Anthropic/Gemini — pure parsing
   // of a usage block, no I/O or DB. Imported by cache-affinity and the routes.
   'usage-cache.ts',
+  // Outbound empty-content repair (che.42/che.43): a pass over the message
+  // array, nothing else. Runs on the final outbound copy of every provider
+  // call, so a DB read here would sit on the hottest path there is.
+  'empty-content.ts',
+  // Whole reply → chunk frames (che.48/che.49): pure translation of one
+  // ChatCompletionResponse into the stream a client asked for.
+  'whole-to-chunks.ts',
 ];
 
 // Pure in fact today, but NOT declared invariant: nothing in the codebase
