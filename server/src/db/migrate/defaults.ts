@@ -42,6 +42,7 @@ import * as profileKeySelection from '../migrations/20261109_000001_profile_key_
 import * as profileCacheAffinity from '../migrations/20261110_000001_profile_cache_affinity.js';
 import * as modelUpstreamApi from '../migrations/20261209_000001_model_upstream_api.js';
 import * as modelStreamMode from '../migrations/20261211_000001_model_stream_mode.js';
+import * as keyStreamMode from '../migrations/20261214_000001_key_stream_mode.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -96,6 +97,7 @@ export const PROFILE_KEY_SELECTION_FILENAME = '20261109_000001_profile_key_selec
 export const PROFILE_CACHE_AFFINITY_FILENAME = '20261110_000001_profile_cache_affinity.ts';
 export const MODEL_UPSTREAM_API_FILENAME = '20261209_000001_model_upstream_api.ts';
 export const MODEL_STREAM_MODE_FILENAME = '20261211_000001_model_stream_mode.ts';
+export const KEY_STREAM_MODE_FILENAME = '20261214_000001_key_stream_mode.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -141,4 +143,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: PROFILE_CACHE_AFFINITY_FILENAME, module: profileCacheAffinity },
   { filename: MODEL_UPSTREAM_API_FILENAME, module: modelUpstreamApi },
   { filename: MODEL_STREAM_MODE_FILENAME, module: modelStreamMode },
+  { filename: KEY_STREAM_MODE_FILENAME, module: keyStreamMode },
 ];

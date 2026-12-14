@@ -1,52 +1,26 @@
-// How a platform asks its upstream to stream (che.48).
+// How an API key asks its upstream to stream (che.49).
 //
-// Some relay upstreams advertise a streaming endpoint but never deliver a
-// content chunk: POST /v1/chat/completions with stream:true returns 200 +
-// text/event-stream whose body is just `data: [DONE]` — zero content. The same
-// request with stream:false answers normally. For those relays the only sane
-// setting is 'whole': ask the upstream for a single non-streamed response and
-// locally replay it as the SSE chunk stream the client asked for.
+// Some relay upstreams answer stream:true with a 200 whose SSE body is just
+// `data: [DONE]` — zero content chunks — while the same request with
+// stream:false answers normally. Whole mode asks upstream in one piece and
+// replays the result as chunks.
 //
-// Magpie solves the same problem with a per-provider stream=on|off flag; here
-// it has two operator-controlled levels, mirroring models.upstream_api che.46:
-//   - platform default: settings key 'agentrouter_stream_mode';
-//   - per-model pin: models.stream_mode, editable on the model page and recorded
-//     in model_overrides so a catalog sync cannot undo it. Row value wins.
-// Only some of a roster's relays break at once (AgentRouter's gemini-4-* do,
-// its gpt-6.x do not), so the row is what an operator normally sets.
-import { getDb, getSetting } from '../db/index.js';
+// Magpie solves this with a per-provider StreamOff; this repo mirrors that by
+// storing the mode on the api_keys row rather than a platform-wide settings
+// key. The per-model pin is this repo's additive override: an operator who
+// needs to switch a single model while the key keeps streaming sets
+// models.stream_mode, and that row wins over the key. All platforms honour the
+// mode, so there is no platform gate — a relay that breaks later on any
+// platform is covered without a code change.
+import { getDb } from '../db/index.js';
 
 export type UpstreamStreamMode = 'ask' | 'whole';
-
-/** Settings key holding the AgentRouter platform default stream mode. */
-export const AGENTROUTER_STREAM_MODE_SETTING = 'agentrouter_stream_mode';
 
 /** The default when nothing is stored: keep asking for a real stream. */
 const DEFAULT_STREAM_MODE: UpstreamStreamMode = 'ask';
 
-/** Platforms that honour a whole-request stream mode. Only AgentRouter's
- *  roster is known to host a relay whose SSE is broken. */
-const PLATFORMS_WITH_STREAM_MODE = new Set(['agentrouter']);
-
 function isUpstreamStreamMode(value: unknown): value is UpstreamStreamMode {
   return value === 'ask' || value === 'whole';
-}
-
-/** The stored platform stream mode, or the default. Setting → env → 'ask'. */
-export function platformStreamMode(platform: string): UpstreamStreamMode {
-  if (!PLATFORMS_WITH_STREAM_MODE.has(platform)) return DEFAULT_STREAM_MODE;
-  let stored: string | undefined;
-  try {
-    stored = getSetting(AGENTROUTER_STREAM_MODE_SETTING);
-  } catch {
-    return DEFAULT_STREAM_MODE; // DB not ready (tests, early boot)
-  }
-  const env = platform === 'agentrouter' ? process.env.CHE_AGENTROUTER_STREAM_MODE : undefined;
-  for (const raw of [stored, env]) {
-    const value = raw?.trim().toLowerCase();
-    if (isUpstreamStreamMode(value)) return value;
-  }
-  return DEFAULT_STREAM_MODE;
 }
 
 /** models.stream_mode for the row backing (platform, modelId), if pinned. */
@@ -61,19 +35,27 @@ function pinnedStreamMode(platform: string, modelId: string): UpstreamStreamMode
   }
 }
 
-/** The stream mode (platform, modelId) resolves to: row pin, then platform. */
-export function resolveStreamMode(platform: string, modelId: string): UpstreamStreamMode {
-  if (!PLATFORMS_WITH_STREAM_MODE.has(platform)) return DEFAULT_STREAM_MODE;
-  return pinnedStreamMode(platform, modelId) ?? platformStreamMode(platform);
+/** The stream mode (platform, modelId) resolves to: model pin, then key row. */
+export function resolveStreamMode(
+  platform: string,
+  modelId: string,
+  keyStreamMode?: string | null,
+): UpstreamStreamMode {
+  return (
+    pinnedStreamMode(platform, modelId) ??
+    (isUpstreamStreamMode(keyStreamMode) ? keyStreamMode : DEFAULT_STREAM_MODE)
+  );
 }
 
 /** The operator-facing view of a row: the pin itself, or null when the row
- *  follows the platform default. The model page renders this. */
+ *  follows the key default. The model page renders this. */
 export function pinnedStreamModeOf(platform: string, modelId: string): UpstreamStreamMode | null {
-  return PLATFORMS_WITH_STREAM_MODE.has(platform) ? (pinnedStreamMode(platform, modelId) ?? null) : null;
+  return pinnedStreamMode(platform, modelId) ?? null;
 }
 
-/** Platforms that honour a per-model stream mode, for the dashboard's picker. */
-export function supportsPerModelStreamMode(platform: string): boolean {
-  return PLATFORMS_WITH_STREAM_MODE.has(platform);
+/** Whether per-model stream-mode pins are honoured. Always true: the mode
+ *  lives on the key row and any platform can carry a pin, so the dashboard's
+ *  picker is not gated per platform. */
+export function supportsPerModelStreamMode(_platform: string): boolean {
+  return true;
 }
