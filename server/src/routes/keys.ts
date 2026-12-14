@@ -76,8 +76,12 @@ const updateKeySchema = z.object({
   modelScope: z.array(z.string().trim().min(1).max(200)).max(100).nullable().optional(),
   // #590: '' clears the per-key proxy; absent leaves it unchanged.
   proxyUrl: proxyUrlSchema.optional(),
-}).refine(data => data.enabled !== undefined || data.label !== undefined || data.modelScope !== undefined || data.proxyUrl !== undefined, {
-  message: 'At least one of enabled, label, modelScope or proxyUrl must be provided',
+  // #717 (che.49): key-level upstream stream mode. '' follows the model/request
+  // default, 'ask' asks the upstream for a real stream, 'whole' asks in one
+  // piece and replays it. '' = follow default; absent leaves it unchanged.
+  streamMode: z.enum(['', 'ask', 'whole']).optional(),
+}).refine(data => data.enabled !== undefined || data.label !== undefined || data.modelScope !== undefined || data.proxyUrl !== undefined || data.streamMode !== undefined, {
+  message: 'At least one of enabled, label, modelScope, proxyUrl or streamMode must be provided',
 });
 
 const importKeySchema = z.object({
@@ -326,6 +330,9 @@ keysRouter.get('/', (_req: Request, res: Response) => {
       lastHealthError: row.last_health_error ?? null,
       // The model_id list this key is limited to; null = serves everything (#657).
       modelScope: scope ? [...scope] : null,
+      // Key-level upstream stream mode (che.49): '' = follow the request/model
+      // default, 'ask' | 'whole' pins this key's upstream behaviour.
+      streamMode: row.stream_mode ?? '',
       // The per-key proxy override with its password masked (#590). '' = no
       // override. Enough for the dashboard to show that a key routes through
       // its own exit, without handing the proxy credentials back out.
@@ -1587,7 +1594,7 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const { enabled, label, modelScope, proxyUrl } = parsed.data;
+  const { enabled, label, modelScope, proxyUrl, streamMode } = parsed.data;
   const updates: string[] = [];
   const values: (string | number | null)[] = [];
 
@@ -1612,6 +1619,11 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
     updates.push('model_scope_json = ?');
     values.push(scopeIds.length > 0 ? JSON.stringify(scopeIds) : null);
   }
+  // #717: '' = follow the request/model default; 'ask' | 'whole' pins this key.
+  if (streamMode !== undefined) {
+    updates.push('stream_mode = ?');
+    values.push(streamMode);
+  }
 
   values.push(id);
 
@@ -1628,5 +1640,6 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   if (label !== undefined) response.label = label;
   if (proxyUrl !== undefined) response.maskedProxyUrl = maskProxyUrl(proxyUrl);
   if (modelScope !== undefined) response.modelScope = scopeIds.length > 0 ? scopeIds : null;
+  if (streamMode !== undefined) response.streamMode = streamMode;
   res.json(response);
 });
