@@ -145,6 +145,8 @@ interface KeyRow {
   proxy_encrypted: string | null;
   proxy_iv: string | null;
   proxy_auth_tag: string | null;
+  // Per-key stream mode pin (che.49): '' = follow the request, 'ask' | 'whole' pin it.
+  stream_mode: string;
 }
 
 // Chain row joined with the model fields the bandit needs to score it.
@@ -215,6 +217,12 @@ export interface RouteResult {
    * path simply mean "no override".
    */
   proxyUrl?: string;
+  /**
+   * api_keys.stream_mode for the key this route was selected on (che.49): '' follows
+   * the request, 'ask' | 'whole' pin it. Rides the route for the same reason proxyUrl
+   * does (#590) — the row is already in hand, so no extra SELECT on the hot path.
+   */
+  streamMode?: string;
   // Daily limits for this model, so a 429 handler can tell a genuine daily
   // exhaustion (escalate the cooldown) from a transient per-minute spike.
   rpdLimit: number | null;
@@ -1706,6 +1714,7 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
       keyLabel: key.label || null,
       // Decrypted once here, at the point the row is already in hand (#590).
       proxyUrl: decryptProxyUrl(key),
+      streamMode: key.stream_mode ?? '',
       platform: entry.platform,
       displayName: entry.display_name,
       endpointScope: entry.endpoint_scope ?? '',

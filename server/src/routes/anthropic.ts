@@ -724,7 +724,7 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
         }
       }
 
-      const result = await route.provider.chatCompletion(route.apiKey, dropEmptyOutboundMessages(messages), route.modelId, dispatchOptions);
+      const result = await route.provider.chatCompletion(route.apiKey, dropEmptyOutboundMessages(messages), route.modelId, { ...dispatchOptions, keyStreamMode: route.streamMode });
       const respMsg = result.choices?.[0]?.message;
       const respText = contentToString(respMsg?.content ?? '');
       let respToolCalls = respMsg?.tool_calls ?? [];
@@ -957,7 +957,7 @@ async function streamCompletion(
   };
 
   try {
-    const gen = route.provider.streamChatCompletion(route.apiKey, dropEmptyOutboundMessages(messages), route.modelId, options);
+    const gen = route.provider.streamChatCompletion(route.apiKey, dropEmptyOutboundMessages(messages), route.modelId, { ...options, keyStreamMode: route.streamMode });
 
     for await (const chunk of gen) {
       if (ctx.clientGone()) break; // client hung up: stop pulling; reader.cancel() aborts upstream

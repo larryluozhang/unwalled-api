@@ -175,6 +175,9 @@ export interface CompletionOptions extends ExtendedSamplingOptions {
    * finish. Composed with the per-attempt timeout in fetchWithTimeout; never
    * serialized into the request body. */
   signal?: AbortSignal;
+  /** api_keys.stream_mode of the key serving this call (che.49). Absent = follow
+   * the request. */
+  keyStreamMode?: string;
 }
 
 /** Per-call abort/timeout wiring for fetchWithTimeout. */

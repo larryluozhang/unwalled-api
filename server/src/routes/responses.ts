@@ -911,7 +911,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
             route.apiKey,
             dropEmptyOutboundMessages(messages),
             route.modelId,
-            dispatchOpts,
+            { ...dispatchOpts, keyStreamMode: route.streamMode },
             quotaContextForRoute(route, 'responses'),
           );
 
@@ -1160,7 +1160,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
         route.apiKey,
         dropEmptyOutboundMessages(messages),
         route.modelId,
-        dispatchOpts,
+        { ...dispatchOpts, keyStreamMode: route.streamMode },
         quotaContextForRoute(route, 'responses'),
       );
 

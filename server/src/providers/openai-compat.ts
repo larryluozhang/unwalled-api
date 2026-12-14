@@ -435,7 +435,7 @@ export class OpenAICompatProvider extends BaseProvider {
     // normalizeChoices and the _routed_via + quota observations — and replay it
     // as the chunk stream the caller asked for. chatCompletion() never sends
     // stream_options, so we cannot leak one upstream.
-    if (resolveStreamMode(this.platform, modelId) === 'whole') {
+    if (resolveStreamMode(this.platform, modelId, options?.keyStreamMode) === 'whole') {
       const data = await this.chatCompletion(apiKey, messages, modelId, options, quotaContext);
       yield* wholeToChunks(data, modelId);
       return;
