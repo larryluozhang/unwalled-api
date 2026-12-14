@@ -613,6 +613,10 @@
     "modelScopeClear": "ወሰን አጥፋ",
     "modelScopeBadgeOne": "የተገደበ · 1 ሞዴል",
     "modelScopeBadgeOther": "የተገደበ · {count} ሞዴሎች",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ይህ ቁልፍ የትኞቹን ሞዴሎች ያገልግል?",
       "hint": "የ{provider} ቁልፍዎ ተጨምሯል እና በአሁኑ ጊዜ ከታች ያሉትን ሁሉንም ሞዴሎች ያገለግላል። ይህ ቁልፍ እንዲጠቀምባቸው ያልተፈቀደላቸውን ሞዴሎች ምልክት ያንሱ — ራውተሩ ለእነሱ ይህን ቁልፍ ያልፋል።",

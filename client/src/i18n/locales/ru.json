@@ -613,6 +613,10 @@
     "modelScopeClear": "Очистить область",
     "modelScopeBadgeOne": "ограничен · 1 модель",
     "modelScopeBadgeOther": "ограничен · {count} моделей",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Какие модели должен обслуживать этот ключ?",
       "hint": "Ваш ключ {provider} добавлен и сейчас обслуживает все модели ниже. Снимите отметки с тех, которые этому ключу использовать нельзя — для них маршрутизатор его пропустит.",

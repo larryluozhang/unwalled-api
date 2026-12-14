@@ -613,6 +613,10 @@
     "modelScopeClear": "Limpar âmbito",
     "modelScopeBadgeOne": "restrita · 1 modelo",
     "modelScopeBadgeOther": "restrita · {count} modelos",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Que modelos deve esta chave servir?",
       "hint": "A sua chave {provider} foi adicionada e serve atualmente todos os modelos abaixo. Desmarque os que esta chave não pode utilizar — o router ignora-a para esses modelos.",

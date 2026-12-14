@@ -613,6 +613,10 @@
     "modelScopeClear": "Doirani tozalash",
     "modelScopeBadgeOne": "cheklangan · 1 model",
     "modelScopeBadgeOther": "cheklangan · {count} model",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Bu kalit qaysi modellarga xizmat qilsin?",
       "hint": "{provider} kalitingiz qo‘shildi va hozirda quyidagi barcha modellarga xizmat qilmoqda. Bu kalitdan foydalanishga ruxsat berilmagan modellardan belgini olib tashlang — router ular uchun bu kalitni o‘tkazib yuboradi.",

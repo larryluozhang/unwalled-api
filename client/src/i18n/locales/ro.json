@@ -613,6 +613,10 @@
     "modelScopeClear": "Șterge domeniul",
     "modelScopeBadgeOne": "limitată · 1 model",
     "modelScopeBadgeOther": "limitată · {count} modele",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Ce modele ar trebui să deservească această cheie?",
       "hint": "Cheia ta {provider} a fost adăugată și deservește momentan toate modelele de mai jos. Debifează-le pe cele pe care această cheie nu are voie să le folosească — routerul o va sări pentru ele.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "Kapsamı temizle",
     "modelScopeBadgeOne": "sınırlı · 1 model",
     "modelScopeBadgeOther": "sınırlı · {count} model",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Bu anahtar hangi modellere hizmet versin?",
       "hint": "{provider} anahtarınız eklendi ve şu anda aşağıdaki tüm modellere hizmet veriyor. Bu anahtarın kullanmasına izin verilmeyen modellerin işaretini kaldırın — yönlendirici o modeller için bu anahtarı atlar.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "Futa wigo",
     "modelScopeBadgeOne": "imezuiliwa · modeli 1",
     "modelScopeBadgeOther": "imezuiliwa · modeli {count}",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Ufunguo huu unapaswa kuhudumia modeli zipi?",
       "hint": "Ufunguo wako wa {provider} umeongezwa na kwa sasa unahudumia kila modeli iliyo hapa chini. Ondoa alama kwenye modeli yoyote ambayo ufunguo huu hauruhusiwi kutumia — kipanga njia kitaruka ufunguo huu kwa modeli hizo.",

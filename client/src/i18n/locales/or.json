@@ -613,6 +613,10 @@
     "modelScopeClear": "ପରିସର ହଟାନ୍ତୁ",
     "modelScopeBadgeOne": "ସୀମିତ · 1 ମଡେଲ",
     "modelScopeBadgeOther": "ସୀମିତ · {count} ମଡେଲ",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ଏହି କୀ କେଉଁ ମଡେଲଗୁଡିକ ପାଇଁ କାମ କରିବ?",
       "hint": "ଆପଣଙ୍କ {provider} କୀ ଯୋଡାଗଲା ଏବଂ ବର୍ତ୍ତମାନ ଏହା ତଳେ ଥିବା ପ୍ରତ୍ୟେକ ମଡେଲ ପାଇଁ କାମ କରୁଛି। ଯେଉଁ ମଡେଲଗୁଡିକ ପାଇଁ ଏହି କୀ ବ୍ୟବହାର ହେବା ଉଚିତ ନୁହେଁ, ସେଗୁଡିକର ଚୟନ ହଟାଇଦିଅନ୍ତୁ — ରାଉଟର ସେଗୁଡିକ ପାଇଁ ଏହାକୁ ଛାଡ଼ିଦେବ।",

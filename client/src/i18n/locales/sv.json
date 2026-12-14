@@ -613,6 +613,10 @@
     "modelScopeClear": "Rensa omfång",
     "modelScopeBadgeOne": "begränsad · 1 modell",
     "modelScopeBadgeOther": "begränsad · {count} modeller",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Vilka modeller ska den här nyckeln betjäna?",
       "hint": "Din {provider}-nyckel har lagts till och betjänar just nu alla modeller nedan. Avmarkera de modeller som nyckeln inte får användas för — routern hoppar då över den för dessa.",

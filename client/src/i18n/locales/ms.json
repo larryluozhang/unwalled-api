@@ -613,6 +613,10 @@
     "modelScopeClear": "Kosongkan skop",
     "modelScopeBadgeOne": "terhad · 1 model",
     "modelScopeBadgeOther": "terhad · {count} model",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Model manakah yang patut dilayan oleh kunci ini?",
       "hint": "Kunci {provider} anda telah ditambah dan kini melayani setiap model di bawah. Nyahtanda mana-mana model yang kunci ini tidak dibenarkan guna — penghala akan melangkaunya untuk model tersebut.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "दायरा हटाएँ",
     "modelScopeBadgeOne": "सीमित · 1 मॉडल",
     "modelScopeBadgeOther": "सीमित · {count} मॉडल",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "यह कुंजी कौन-से मॉडल के लिए काम करेगी?",
       "hint": "आपकी {provider} कुंजी जोड़ दी गई है और अभी यह नीचे दिए गए हर मॉडल के लिए काम करती है। जिन मॉडलों के लिए इस कुंजी का उपयोग नहीं होना चाहिए, उनका चयन हटा दें — राउटर उनके लिए इसे छोड़ देगा।",

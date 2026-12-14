@@ -613,6 +613,10 @@
     "modelScopeClear": "পরিধি মুছুন",
     "modelScopeBadgeOne": "সীমিত · 1টি মডেল",
     "modelScopeBadgeOther": "সীমিত · {count}টি মডেল",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "এই কী কোন মডেলগুলির জন্য কাজ করবে?",
       "hint": "আপনার {provider} কী যোগ করা হয়েছে এবং এটি এখন নিচের প্রতিটি মডেলের জন্য কাজ করে। যেসব মডেলে এই কী ব্যবহার করা উচিত নয়, সেগুলির টিক তুলে দিন — রাউটার সেগুলির জন্য এই কী এড়িয়ে যাবে।",

@@ -613,6 +613,10 @@
     "modelScopeClear": "વ્યાપ દૂર કરો",
     "modelScopeBadgeOne": "મર્યાદિત · 1 મૉડલ",
     "modelScopeBadgeOther": "મર્યાદિત · {count} મૉડલ",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "આ કી કયા મૉડલ માટે કામ કરવી જોઈએ?",
       "hint": "તમારી {provider} કી ઉમેરાઈ ગઈ છે અને હાલમાં તે નીચેના દરેક મૉડલ માટે કામ કરે છે. જે મૉડલ માટે આ કીનો ઉપયોગ ન થવો જોઈએ તેની ટિક હટાવો — રાઉટર તેમના માટે આ કીને છોડી દેશે.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "ფარგლების გასუფთავება",
     "modelScopeBadgeOne": "შეზღუდული · 1 მოდელი",
     "modelScopeBadgeOther": "შეზღუდული · {count} მოდელი",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "რომელ მოდელებს უნდა ემსახუროს ეს გასაღები?",
       "hint": "თქვენი {provider}-ის გასაღები დაემატა და ამჟამად ემსახურება ქვემოთ ჩამოთვლილ ყველა მოდელს. მოხსენით მონიშვნა იმ მოდელებს, რომლებზეც ამ გასაღების გამოყენება ნებადართული არ არის — რაუტერი მათთვის ამ გასაღებს გამოტოვებს.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "پاک کردن محدوده",
     "modelScopeBadgeOne": "محدود · 1 مدل",
     "modelScopeBadgeOther": "محدود · {count} مدل",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "این کلید به کدام مدل‌ها سرویس بدهد؟",
       "hint": "کلید {provider} شما اضافه شد و در حال حاضر به همه مدل‌های زیر سرویس می‌دهد. تیک هر مدلی را که این کلید اجازه استفاده از آن را ندارد بردارید — مسیریاب برای آن مدل‌ها از این کلید صرف‌نظر می‌کند.",

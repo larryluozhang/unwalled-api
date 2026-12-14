@@ -613,6 +613,10 @@
     "modelScopeClear": "Hichapụ oke",
     "modelScopeBadgeOne": "oke · model 1",
     "modelScopeBadgeOther": "oke · model {count}",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Kedu ụdị ndị igodo a kwesịrị iweta?",
       "hint": "Etinyela igodo {provider} gị, ọ na-ewetakwa ụdị niile dị n'okpuru ugbu a. Wepụ akara na nke ọ bụla igodo a na-enweghị ikike iji — rawụta ga-agafe ya maka ndị ahụ.",

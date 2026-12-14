@@ -613,6 +613,10 @@
     "modelScopeClear": "Cancella ambito",
     "modelScopeBadgeOne": "limitata · 1 modello",
     "modelScopeBadgeOther": "limitata · {count} modelli",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Quali modelli deve servire questa chiave?",
       "hint": "La tua chiave {provider} è stata aggiunta e al momento serve tutti i modelli qui sotto. Deseleziona quelli che questa chiave non può usare — il router la salterà per quei modelli.",

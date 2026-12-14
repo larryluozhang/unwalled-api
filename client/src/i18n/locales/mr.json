@@ -613,6 +613,10 @@
     "modelScopeClear": "व्याप्ती काढा",
     "modelScopeBadgeOne": "मर्यादित · 1 मॉडेल",
     "modelScopeBadgeOther": "मर्यादित · {count} मॉडेल",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ही की कोणत्या मॉडेल्ससाठी वापरली जावी?",
       "hint": "तुमची {provider} की जोडली गेली आहे आणि सध्या ती खालील प्रत्येक मॉडेलसाठी वापरली जाते. ज्या मॉडेल्ससाठी ही की वापरता येणार नाही त्यांची निवड काढून टाका — राउटर त्यांच्यासाठी ती वगळेल.",

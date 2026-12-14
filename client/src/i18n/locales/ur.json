@@ -613,6 +613,10 @@
     "modelScopeClear": "دائرہ صاف کریں",
     "modelScopeBadgeOne": "محدود · 1 ماڈل",
     "modelScopeBadgeOther": "محدود · {count} ماڈلز",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "یہ کلید کن ماڈلز کے لیے استعمال ہو؟",
       "hint": "آپ کی {provider} کلید شامل کر دی گئی ہے اور فی الحال نیچے دیے گئے ہر ماڈل کے لیے استعمال ہو رہی ہے۔ جن ماڈلز کے لیے اس کلید کو اجازت نہیں، ان کا نشان ہٹا دیں — راؤٹر ان کے لیے اسے چھوڑ دے گا۔",

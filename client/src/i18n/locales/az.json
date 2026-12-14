@@ -613,6 +613,10 @@
     "modelScopeClear": "Əhatəni təmizlə",
     "modelScopeBadgeOne": "məhdud · 1 model",
     "modelScopeBadgeOther": "məhdud · {count} model",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Bu açar hansı modellərə xidmət etsin?",
       "hint": "{provider} açarınız əlavə edildi və hazırda aşağıdakı bütün modellərə xidmət edir. Bu açarın istifadəsinə icazə verilməyən modellərin işarəsini götürün — router həmin modellər üçün bu açarı ötürəcək.",

@@ -613,6 +613,10 @@
     "modelScopeClear": "Wyczyść zakres",
     "modelScopeBadgeOne": "ograniczony · 1 model",
     "modelScopeBadgeOther": "ograniczony · {count} modeli",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Które modele ma obsługiwać ten klucz?",
       "hint": "Twój klucz {provider} został dodany i obsługuje obecnie wszystkie modele poniżej. Odznacz te, których ten klucz nie może używać — router pominie go dla nich.",

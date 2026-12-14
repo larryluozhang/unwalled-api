@@ -613,6 +613,10 @@
     "modelScopeClear": "ล้างขอบเขต",
     "modelScopeBadgeOne": "จำกัด · 1 โมเดล",
     "modelScopeBadgeOther": "จำกัด · {count} โมเดล",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "คีย์นี้ควรให้บริการโมเดลใดบ้าง",
       "hint": "เพิ่มคีย์ {provider} ของคุณแล้ว และตอนนี้ให้บริการทุกโมเดลด้านล่าง ยกเลิกการเลือกโมเดลที่ไม่อนุญาตให้คีย์นี้ใช้ — เราเตอร์จะข้ามคีย์นี้สำหรับโมเดลเหล่านั้น",

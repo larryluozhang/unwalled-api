@@ -613,6 +613,10 @@
     "modelScopeClear": "Ryd omfang",
     "modelScopeBadgeOne": "begrænset · 1 model",
     "modelScopeBadgeOther": "begrænset · {count} modeller",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Hvilke modeller skal denne nøgle betjene?",
       "hint": "Din {provider}-nøgle er tilføjet og betjener i øjeblikket alle modeller nedenfor. Fjern fluebenet ved de modeller, nøglen ikke må bruges til — routeren springer den så over for dem.",

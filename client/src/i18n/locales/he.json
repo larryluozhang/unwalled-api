@@ -613,6 +613,10 @@
     "modelScopeClear": "נקה טווח",
     "modelScopeBadgeOne": "מוגבל · מודל 1",
     "modelScopeBadgeOther": "מוגבל · {count} מודלים",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "לאילו מודלים ישמש המפתח הזה?",
       "hint": "מפתח ה-{provider} שלך נוסף וכרגע הוא משמש את כל המודלים שלמטה. בטל את הסימון של כל מודל שהמפתח הזה אינו רשאי להשתמש בו — הנתב ידלג עליו עבור אותם מודלים.",

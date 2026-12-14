@@ -613,6 +613,10 @@
     "modelScopeClear": "ವ್ಯಾಪ್ತಿ ತೆಗೆದುಹಾಕಿ",
     "modelScopeBadgeOne": "ಸೀಮಿತ · 1 ಮಾಡೆಲ್",
     "modelScopeBadgeOther": "ಸೀಮಿತ · {count} ಮಾಡೆಲ್‌ಗಳು",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ಈ ಕೀ ಯಾವ ಮಾಡೆಲ್‌ಗಳಿಗೆ ಸೇವೆ ಸಲ್ಲಿಸಬೇಕು?",
       "hint": "ನಿಮ್ಮ {provider} ಕೀ ಸೇರಿಸಲಾಗಿದೆ ಮತ್ತು ಸದ್ಯಕ್ಕೆ ಅದು ಕೆಳಗಿನ ಪ್ರತಿಯೊಂದು ಮಾಡೆಲ್‌ಗೂ ಸೇವೆ ಸಲ್ಲಿಸುತ್ತದೆ. ಈ ಕೀ ಬಳಸಬಾರದ ಮಾಡೆಲ್‌ಗಳ ಆಯ್ಕೆಯನ್ನು ತೆಗೆದುಹಾಕಿ — ಅವುಗಳಿಗೆ ರೂಟರ್ ಇದನ್ನು ಬಿಟ್ಟುಬಿಡುತ್ತದೆ.",

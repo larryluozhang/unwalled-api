@@ -613,6 +613,10 @@
     "modelScopeClear": "Kör törlése",
     "modelScopeBadgeOne": "korlátozva · 1 modell",
     "modelScopeBadgeOther": "korlátozva · {count} modell",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Mely modelleket szolgálja ki ez a kulcs?",
       "hint": "A(z) {provider} kulcs hozzáadva, és jelenleg az alábbi összes modellt kiszolgálja. Vegye ki a pipát azoknál, amelyeket ez a kulcs nem használhat — ezeknél a router kihagyja.",

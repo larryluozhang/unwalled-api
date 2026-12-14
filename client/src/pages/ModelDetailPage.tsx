@@ -503,8 +503,10 @@ function ProviderSettingsRow({
             </Select>
           </label>
         )}
-        {model.platform === 'agentrouter' && (
-          <label className="col-span-2 space-y-1 text-xs text-muted-foreground sm:col-span-3 md:col-span-1" title={t('models.streamModeHint')}>
+        {/* che.49: the stream mode pin applies to any platform — a broken relay
+            can ask whole regardless of which platform it is, so there is no
+            platform whitelist here any more. */}
+        <label className="col-span-2 space-y-1 text-xs text-muted-foreground sm:col-span-3 md:col-span-1" title={t('models.streamModeHint')}>
             <FieldLabel text={t('models.streamMode')} overridden={overridden.has('streamMode')} />
             <Select value={form.streamMode} onValueChange={value => setField('streamMode', (value ?? '') as '' | 'ask' | 'whole')}>
               <SelectTrigger className="w-full" aria-label={t('models.streamMode')}>
@@ -517,7 +519,6 @@ function ProviderSettingsRow({
               </SelectContent>
             </Select>
           </label>
-        )}
         <label className="flex h-8 items-center gap-2 text-xs">
           <Switch size="sm" checked={form.fallbackEnabled} onCheckedChange={value => setField('fallbackEnabled', value)} />
           <span>{t('models.inFallback')}</span>

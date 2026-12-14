@@ -613,6 +613,10 @@
     "modelScopeClear": "Καθαρισμός εύρους",
     "modelScopeBadgeOne": "περιορισμένο · 1 μοντέλο",
     "modelScopeBadgeOther": "περιορισμένο · {count} μοντέλα",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Ποια μοντέλα να εξυπηρετεί αυτό το κλειδί;",
       "hint": "Το κλειδί σας για {provider} προστέθηκε και αυτή τη στιγμή εξυπηρετεί όλα τα παρακάτω μοντέλα. Αποεπιλέξτε όσα δεν επιτρέπεται να χρησιμοποιεί αυτό το κλειδί — ο δρομολογητής θα το παρακάμπτει για αυτά.",

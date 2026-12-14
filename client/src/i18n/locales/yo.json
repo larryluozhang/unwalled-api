@@ -613,6 +613,10 @@
     "modelScopeClear": "Pa àgbègbè rẹ́",
     "modelScopeBadgeOne": "ní ààlà · awoṣe 1",
     "modelScopeBadgeOther": "ní ààlà · awoṣe {count}",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Àwọn awoṣe wo ni bọtìnì yìí gbọdọ̀ ṣe ìránṣẹ́ fún?",
       "hint": "A ti ṣàfikún bọtìnì {provider} rẹ, ó sì ń ṣe ìránṣẹ́ fún gbogbo àwọn awoṣe tí ó wà nísàlẹ̀ báyìí. Yọ àmì kúrò nínú èyíkéyìí tí bọtìnì yìí kò ní ààyè láti lò — olulana yóò fò ó kọjá fún àwọn wọ̀nyẹn.",

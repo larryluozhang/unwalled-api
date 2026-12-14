@@ -613,6 +613,10 @@
     "modelScopeClear": "Effacer la portée",
     "modelScopeBadgeOne": "limitée · 1 modèle",
     "modelScopeBadgeOther": "limitée · {count} modèles",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Quels modèles cette clé doit-elle servir ?",
       "hint": "Votre clé {provider} a été ajoutée et sert actuellement tous les modèles ci-dessous. Décochez ceux que cette clé n'est pas autorisée à utiliser — le routeur l'ignorera pour ceux-là.",

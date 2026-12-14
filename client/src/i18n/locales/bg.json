@@ -613,6 +613,10 @@
     "modelScopeClear": "Изчисти обхвата",
     "modelScopeBadgeOne": "ограничен · 1 модел",
     "modelScopeBadgeOther": "ограничен · {count} модела",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Кои модели да обслужва този ключ?",
       "hint": "Вашият ключ {provider} беше добавен и в момента обслужва всички модели по-долу. Махнете отметката от тези, които този ключ няма право да използва — за тях рутерът ще го пропуска.",

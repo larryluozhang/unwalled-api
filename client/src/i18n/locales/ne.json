@@ -613,6 +613,10 @@
     "modelScopeClear": "दायरा हटाउनुहोस्",
     "modelScopeBadgeOne": "सीमित · 1 मोडेल",
     "modelScopeBadgeOther": "सीमित · {count} मोडेल",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "यो कुञ्जीले कुन मोडेलहरूलाई सेवा दिनुपर्छ?",
       "hint": "तपाईंको {provider} कुञ्जी थपियो र यसले हाल तलका सबै मोडेललाई सेवा दिन्छ। यो कुञ्जीले प्रयोग गर्न नहुने कुनै पनि मोडेलको चिन्ह हटाउनुहोस् — राउटरले ती मोडेलका लागि यो कुञ्जी छोड्नेछ।",

@@ -613,6 +613,10 @@
     "modelScopeClear": "លុបវិសាលភាព",
     "modelScopeBadgeOne": "កំណត់ · ម៉ូដែល 1",
     "modelScopeBadgeOther": "កំណត់ · ម៉ូដែល {count}",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "តើកូនសោនេះគួរបម្រើម៉ូដែលណាខ្លះ?",
       "hint": "កូនសោ {provider} របស់អ្នកត្រូវបានបន្ថែម ហើយបច្ចុប្បន្នវាបម្រើម៉ូដែលទាំងអស់ខាងក្រោម។ សូមដកសញ្ញាធីកចេញពីម៉ូដែលណាដែលកូនសោនេះមិនត្រូវបានអនុញ្ញាតឱ្យប្រើ — រ៉ោតទ័រនឹងរំលងវាសម្រាប់ម៉ូដែលទាំងនោះ។",

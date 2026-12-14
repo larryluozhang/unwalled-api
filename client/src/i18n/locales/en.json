@@ -617,6 +617,10 @@
     "modelScopeClear": "Clear scope",
     "modelScopeBadgeOne": "scoped · 1 model",
     "modelScopeBadgeOther": "scoped · {count} models",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Which models should this key serve?",
       "hint": "Your {provider} key was added and currently serves every model below. Untick any this key isn't allowed to use — the router will skip it for those.",

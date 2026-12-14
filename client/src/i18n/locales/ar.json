@@ -613,6 +613,10 @@
     "modelScopeClear": "مسح النطاق",
     "modelScopeBadgeOne": "مقيّد · نموذج واحد",
     "modelScopeBadgeOther": "مقيّد · {count} نماذج",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ما النماذج التي ينبغي أن يخدمها هذا المفتاح؟",
       "hint": "تمت إضافة مفتاح {provider} الخاص بك، وهو يخدم حاليًا كل نموذج أدناه. ألغِ تحديد أي نموذج لا يُسمح لهذا المفتاح باستخدامه — سيتخطاه الموجّه لتلك النماذج.",

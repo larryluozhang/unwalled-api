@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuCheckboxItem,
 } from '@/components/ui/dropdown-menu'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ChevronDown, CircleAlert, Copy, ExternalLink, KeyRound, ListFilter, ListPlus, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, Zap } from 'lucide-react'
 import type { ApiKey, ApiKeyModel } from '../../../../shared/types'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
@@ -229,6 +230,22 @@ export function ProviderList({ onAddKey }: { onAddKey: () => void }) {
       queryClient.invalidateQueries({ queryKey: ['keys'] })
       setEditingKeyId(null)
       setEditingLabel('')
+    },
+  })
+
+  // che.49: the stream mode for one key — '' follows the request, 'whole' asks
+  // the upstream in one piece and replays it. Overrides nothing above it; the
+  // per-model pin still wins when both exist.
+  const setStreamMode = useMutation({
+    mutationFn: ({ id, streamMode }: { id: number; streamMode: '' | 'whole' }) =>
+      apiFetch(`/api/keys/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ streamMode }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['keys'] })
+      queryClient.invalidateQueries({ queryKey: ['health'] })
+      queryClient.invalidateQueries({ queryKey: ['fallback'] })
     },
   })
 
@@ -608,6 +625,29 @@ export function ProviderList({ onAddKey }: { onAddKey: () => void }) {
                                 {t(k.modelScope!.length === 1 ? 'keys.modelScopeBadgeOne' : 'keys.modelScopeBadgeOther', { count: k.modelScope!.length })}
                               </Badge>
                             )}
+                            {/* che.49: per-key upstream stream mode. 'ask' and '' both
+                                mean "follow the request"; the dropdown normalises them to
+                                '' so a legacy 'ask' row renders as the default. Saving
+                                'whole' pins the key to whole-response for every model it
+                                serves, unless that model pins its own mode. */}
+                            <Select
+                              value={k.streamMode === 'ask' ? '' : (k.streamMode ?? '')}
+                              onValueChange={(value) => setStreamMode.mutate({ id: k.id, streamMode: (value ?? '') as '' | 'whole' })}
+                              disabled={setStreamMode.isPending && setStreamMode.variables?.id === k.id}
+                            >
+                              <SelectTrigger
+                                size="sm"
+                                className={`h-6 text-[11px] ${k.enabled ? '' : 'opacity-50'}`}
+                                aria-label={t('keys.streamMode')}
+                                title={t('keys.streamModeHint')}
+                              >
+                                <SelectValue placeholder={t('keys.streamModeFollow')} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="">{t('keys.streamModeFollow')}</SelectItem>
+                                <SelectItem value="whole">{t('keys.streamModeWhole')}</SelectItem>
+                              </SelectContent>
+                            </Select>
                             <div className="flex-1" />
                             {lastChecked && (
                               <span className="text-[11px] text-muted-foreground tabular-nums">

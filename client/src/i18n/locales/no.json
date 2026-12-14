@@ -613,6 +613,10 @@
     "modelScopeClear": "Fjern avgrensning",
     "modelScopeBadgeOne": "begrenset · 1 modell",
     "modelScopeBadgeOther": "begrenset · {count} modeller",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Hvilke modeller skal denne nøkkelen betjene?",
       "hint": "{provider}-nøkkelen din er lagt til og betjener for øyeblikket alle modellene nedenfor. Fjern haken ved modellene nøkkelen ikke får brukes til — ruteren hopper da over den for disse.",

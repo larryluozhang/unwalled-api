@@ -31,8 +31,9 @@ export interface FallbackEntry {
   // The upstream wire pinned for this row (che.46); null = follows the platform
   // default. Only platforms whose roster mixes wires (AgentRouter) report one.
   upstreamApi?: 'chat' | 'responses' | null
-  // The upstream stream mode pinned for this row (che.48); null = follows the
-  // platform default. Only platforms with a per-model mode (AgentRouter) report one.
+  // The upstream stream mode pinned for this row (che.48, opened to any
+  // platform in che.49); null = follows the platform default. 'whole' asks the
+  // upstream in one piece and replays it to streaming clients.
   streamMode?: 'ask' | 'whole' | null
   source?: 'catalog' | 'custom'
   keyId?: number | null

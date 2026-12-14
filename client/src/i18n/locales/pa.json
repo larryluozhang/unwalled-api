@@ -613,6 +613,10 @@
     "modelScopeClear": "ਦਾਇਰਾ ਹਟਾਓ",
     "modelScopeBadgeOne": "ਸੀਮਤ · 1 ਮਾਡਲ",
     "modelScopeBadgeOther": "ਸੀਮਤ · {count} ਮਾਡਲ",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ਇਹ ਕੁੰਜੀ ਕਿਹੜੇ ਮਾਡਲਾਂ ਲਈ ਕੰਮ ਕਰੇ?",
       "hint": "ਤੁਹਾਡੀ {provider} ਕੁੰਜੀ ਸ਼ਾਮਲ ਕਰ ਦਿੱਤੀ ਗਈ ਹੈ ਅਤੇ ਇਸ ਵੇਲੇ ਇਹ ਹੇਠਾਂ ਦਿੱਤੇ ਹਰ ਮਾਡਲ ਲਈ ਕੰਮ ਕਰਦੀ ਹੈ। ਜਿਨ੍ਹਾਂ ਮਾਡਲਾਂ ਲਈ ਇਹ ਕੁੰਜੀ ਨਹੀਂ ਵਰਤੀ ਜਾਣੀ ਚਾਹੀਦੀ, ਉਹਨਾਂ ਦੀ ਚੋਣ ਹਟਾ ਦਿਓ — ਰਾਊਟਰ ਉਹਨਾਂ ਲਈ ਇਸਨੂੰ ਛੱਡ ਦੇਵੇਗਾ।",

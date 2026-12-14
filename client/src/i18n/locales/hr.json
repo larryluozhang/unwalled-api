@@ -613,6 +613,10 @@
     "modelScopeClear": "Očisti opseg",
     "modelScopeBadgeOne": "ograničen · 1 model",
     "modelScopeBadgeOther": "ograničen · {count} modela",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Za koje se modele koristi ovaj ključ?",
       "hint": "Vaš {provider} ključ je dodan i trenutačno poslužuje sve modele u nastavku. Odznačite one koje ovaj ključ ne smije koristiti — router će ga za njih preskočiti.",

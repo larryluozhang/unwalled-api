@@ -312,6 +312,10 @@ export interface ApiKey {
   /** Model ids this key is limited to; null = serves every model of its
    *  platform (#657). */
   modelScope?: string[] | null;
+  /** Upstream stream mode for this key (che.49): '' = follow the request,
+   *  'ask' = follow the request (legacy alias), 'whole' = ask the upstream in
+   *  one piece and replay it to streaming clients. */
+  streamMode?: '' | 'ask' | 'whole';
   models?: ApiKeyModel[];
   cooldowns?: ApiKeyCooldown[];
 }

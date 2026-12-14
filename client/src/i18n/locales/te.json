@@ -613,6 +613,10 @@
     "modelScopeClear": "పరిధిని తొలగించండి",
     "modelScopeBadgeOne": "పరిమితం · 1 మోడల్",
     "modelScopeBadgeOther": "పరిమితం · {count} మోడళ్లు",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "ఈ కీ ఏ మోడల్‌లకు సేవ అందించాలి?",
       "hint": "మీ {provider} కీ జోడించబడింది, ప్రస్తుతం ఇది కింది ప్రతి మోడల్‌కు సేవ అందిస్తుంది. ఈ కీని ఉపయోగించకూడని మోడల్‌ల ఎంపికను తీసివేయండి — వాటికి రూటర్ ఈ కీని దాటవేస్తుంది.",

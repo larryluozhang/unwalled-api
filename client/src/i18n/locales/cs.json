@@ -613,6 +613,10 @@
     "modelScopeClear": "Vymazat rozsah",
     "modelScopeBadgeOne": "omezený · 1 model",
     "modelScopeBadgeOther": "omezený · {count} modelů",
+    "streamMode": "Upstream streaming",
+    "streamModeFollow": "Follow request",
+    "streamModeWhole": "Ask whole, then replay",
+    "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients.",
     "modelPicker": {
       "title": "Které modely má tento klíč obsluhovat?",
       "hint": "Váš klíč {provider} byl přidán a nyní obsluhuje všechny modely níže. Odškrtněte ty, které tento klíč nesmí používat — router jej pro ně přeskočí.",

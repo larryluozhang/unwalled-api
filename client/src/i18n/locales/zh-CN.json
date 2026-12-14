@@ -617,6 +617,10 @@
     "modelScopeClear": "清除范围",
     "modelScopeBadgeOne": "限定 · 1 个模型",
     "modelScopeBadgeOther": "限定 · {count} 个模型",
+    "streamMode": "上游流式",
+    "streamModeFollow": "跟随请求",
+    "streamModeWhole": "整包请求后回放",
+    "streamModeHint": "部分中转对 stream:true 返回 200 却没有任何内容块。选「整包请求后回放」时网关改为一次性请求，再把结果回放成流给客户端，只发流式的 agent 也能正常用。",
     "modelPicker": {
       "title": "此密钥应服务哪些模型？",
       "hint": "您的 {provider} 密钥已添加，目前可服务下方全部模型。请取消勾选此密钥不可使用的模型——路由器会为这些模型跳过此密钥。",
