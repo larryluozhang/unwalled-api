@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { getDb } from '../db/index.js';
-import { checkKeyHealth, checkAllKeys } from '../services/health.js';
+import { checkKeyHealth, checkAllKeys, isKeyInAuthBackoff } from '../services/health.js';
+import type { KeyStatus } from '@freellmapi/shared/types.js';
 import { getDegradationStatus } from '../services/degradation.js';
 import { hasProvider } from '../providers/index.js';
 import { getQuotaStateForKeys } from '../services/provider-quota.js';
@@ -64,6 +65,21 @@ healthRouter.post('/check/:keyId', async (req: Request, res: Response) => {
   const keyId = parseInt(req.params.keyId as string, 10);
   if (isNaN(keyId)) {
     res.status(400).json({ error: { message: 'Invalid key ID' } });
+    return;
+  }
+
+  // A key inside its 401/403 backoff window is left alone: probing early would
+  // defeat the ladder and re-confirm a transient rejection faster than intended.
+  // Return the key's current status without touching its backoff state.
+  const row = getDb().prepare('SELECT status FROM api_keys WHERE id = ?').get(keyId) as
+    | { status: KeyStatus }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: { message: 'Key not found' } });
+    return;
+  }
+  if (isKeyInAuthBackoff(keyId)) {
+    res.json({ keyId, status: row.status, backoff: true });
     return;
   }
 

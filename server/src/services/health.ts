@@ -11,7 +11,6 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { providerLog } from '../lib/server-logs.js';
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
-const CONSECUTIVE_FAILURES_TO_DISABLE = 3;
 const DEFAULT_HEALTH_CHECK_CONCURRENCY = 8;
 const DEFAULT_MIN_SPACING_MS = 1000;
 
@@ -58,29 +57,32 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
   return fallback;
 }
 
-// Track consecutive failures per key
-const failureCount = new Map<number, number>();
+// Stair-step backoff for confirmed 401/403 rejections, per key. A key that
+// fails a probe is left enabled and marked 'invalid' for a laddered cooldown,
+// then re-probed; the first 200 brings it back to 'healthy' on its own. This
+// replaces the old behaviour of auto-disabling (`enabled = 0`) after three
+// consecutive rejections, which permanently benched transient upstreams like
+// Radeon. The state lives on the api_keys row (auth_failure_count +
+// auth_backoff_until_ms), not in memory, so a gateway restart does not forget
+// where a key is in its ladder and the health pass can skip cooling keys with a
+// WHERE clause. Auto-disable is preserved only as a manual operator action.
+//
+// The 1st confirmed failure backs off 10m, the 2nd 30m, the 3rd and beyond 60m
+// (capped at 60m — a key is never permanently disabled by the checker).
+const AUTH_BACKOFF_STEPS_MS = [
+  10 * 60 * 1000,
+  30 * 60 * 1000,
+  60 * 60 * 1000,
+];
 
-function recordInvalidFailure(keyId: number, platform?: string): void {
-  const count = (failureCount.get(keyId) ?? 0) + 1;
-  failureCount.set(keyId, count);
-
-  if (count >= CONSECUTIVE_FAILURES_TO_DISABLE) {
-    getDb().prepare('UPDATE api_keys SET enabled = 0 WHERE id = ?').run(keyId);
-    // providerLog, not console.log: losing a key is the event an operator is
-    // most likely to be looking for after the fact, so it goes to the dashboard
-    // log viewer (where warn/error survive a restart) as well as to stdout —
-    // which providerLog still writes, so nothing here is only visible behind a
-    // login. Raised to warn for the same reason.
-    providerLog(
-      'warn',
-      `[Health] Auto-disabled key ${keyId} after ${count} consecutive failures`,
-      { provider: platform, event: 'key_auto_disabled' },
-    );
-  }
+/** Next backoff duration for a key that has just hit `count` consecutive
+ *  failures (1-based). Capped at the final step. */
+function authBackoffMsFor(count: number): number {
+  const last = AUTH_BACKOFF_STEPS_MS[AUTH_BACKOFF_STEPS_MS.length - 1]!;
+  return AUTH_BACKOFF_STEPS_MS[Math.min(count, AUTH_BACKOFF_STEPS_MS.length) - 1] ?? last;
 }
 
-export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
+export async function checkKeyHealth(keyId: number, opts: { now?: () => number } = {}): Promise<KeyStatus> {
   const db = getDb();
   const row = db.prepare('SELECT * FROM api_keys WHERE id = ?').get(keyId) as any;
   if (!row) return 'error';
@@ -88,12 +90,14 @@ export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
   const provider = resolveProvider(row.platform as Platform, row.base_url);
   if (!provider) return 'error';
 
+  const now = opts.now ?? Date.now;
+
   try {
     const apiKey = decrypt(row.encrypted_key, row.iv, row.auth_tag);
     // #590: probe the key from the same exit its traffic uses. A key that is
     // only reachable through its own proxy (the reason to set one) would
-    // otherwise be validated direct, fail, and be auto-disabled after three
-    // checks while real requests through the proxy were working fine.
+    // otherwise be validated direct, fail, and be backed off while real requests
+    // through the proxy were working fine.
     const validation = await withKeyProxy(decryptProxyUrl(row), () => provider.validateKey(apiKey, {
       platform: row.platform as Platform,
       keyId,
@@ -112,25 +116,39 @@ export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
 
     const status: KeyStatus = isValid ? 'healthy' : 'invalid';
 
-    db.prepare("UPDATE api_keys SET status = ?, last_health_error = ?, last_checked_at = datetime('now') WHERE id = ?")
-      .run(status, lastError, keyId);
-
     if (isValid) {
-      failureCount.delete(keyId);
-    } else {
-      providerLog(
-        'warn',
-        `[Health] Key ${keyId} (${row.platform}, base=${row.base_url ?? 'default'}) invalid: ${lastError}`,
-        { provider: row.platform, event: 'key_invalid' },
-      );
-      recordInvalidFailure(keyId, row.platform);
+      // A confirmed 200 clears the ladder: reset the consecutive-failure count
+      // and the backoff window so the key is probed normally again.
+      db.prepare(`
+        UPDATE api_keys SET status = 'healthy', last_health_error = NULL,
+               last_checked_at = datetime('now'), auth_failure_count = 0, auth_backoff_until_ms = NULL
+        WHERE id = ?
+      `).run(keyId);
+      return status;
     }
+
+    // Confirmed 401/403: never auto-disable. Step up the ladder and back the
+    // key off for 10m → 30m → 60m (capped) before the next probe, while leaving
+    // enabled = 1 so a later recovery probe restores it to 'healthy' on its own.
+    const count = (row.auth_failure_count ?? 0) + 1;
+    db.prepare(`
+      UPDATE api_keys SET status = 'invalid', last_health_error = ?,
+             last_checked_at = datetime('now'), auth_failure_count = ?, auth_backoff_until_ms = ?
+      WHERE id = ?
+    `).run(lastError, count, now() + authBackoffMsFor(count), keyId);
+
+    providerLog(
+      'warn',
+      `[Health] Key ${keyId} (${row.platform}, base=${row.base_url ?? 'default'}) invalid: ${lastError} ` +
+      `— backoff ${authBackoffMsFor(count) / 1000}s (failure #${count}; key stays enabled)`,
+      { provider: row.platform, event: 'key_invalid' },
+    );
 
     return status;
   } catch (err: any) {
     // Transport errors (DNS/timeout/TLS) — provider unreachable, not necessarily
-    // a bad key. Mark status='error' but do NOT increment failure counter — auto-
-    // disable is reserved for confirmed 401/403 (returned by validateKey as false).
+    // a bad key. Mark status='error' but do NOT step up the auth backoff ladder —
+    // backoff is reserved for confirmed 401/403 (returned by validateKey as false).
     // Include platform + base_url so a flapping CloudFront edge or DNS failure is
     // attributable to the responsible provider in one log read. The leading
     // "[Health] Key N (" prefix is preserved so the 12-hourly crash watchdog
@@ -158,11 +176,11 @@ export async function checkKeyHealth(keyId: number): Promise<KeyStatus> {
 // ── Cooldown-probe validation (side-effect-free) ─────────────────────────────
 // The cooldown-probe recovery job (services/cooldown-probe.ts) needs the same
 // cheap validateKey call checkKeyHealth makes, WITHOUT any of its bookkeeping:
-// no status writes, no last_checked_at, and above all no failureCount — probes
-// run far more often than the 5-minute health pass, so letting them feed the
-// consecutive-failure counter would auto-disable a genuinely-bad key in a
-// fraction of the "3 consecutive checks" the threshold promises. A probe is a
-// question, never a verdict.
+// no status writes, no last_checked_at, and above all no auth-backoff
+// bookkeeping — probes run far more often than the 5-minute health pass, so
+// letting them feed the ladder would back a genuinely-bad key off in a fraction
+// of the wall-clock time the ladder promises. A probe is a question, never a
+// verdict.
 
 export type KeyProbeOutcome = 'valid' | 'invalid' | 'error';
 
@@ -193,20 +211,40 @@ export async function probeKeyValidity(keyId: number): Promise<KeyProbeOutcome> 
   }
 }
 
-/**
- * Promote a key out of 'error' after it successfully served a live request.
+/** True when `keyId` is still inside its 401/403 backoff window. Used by the
+ *  single-key /check route so a manual probe does not hammer a cooling-down
+ *  upstream (and does not advance the ladder). Side-effect-free. */
+export function isKeyInAuthBackoff(keyId: number, now: () => number = Date.now): boolean {
+  const row = getDb()
+    .prepare('SELECT auth_backoff_until_ms FROM api_keys WHERE id = ?')
+    .get(keyId) as { auth_backoff_until_ms: number | null } | undefined;
+  return row?.auth_backoff_until_ms != null && now() < row.auth_backoff_until_ms;
+}
+
+/** Promote a key out of 'error' after it successfully served a live request.
  *
  * Serving traffic is stronger evidence than any probe, so a key stuck at 'error'
  * from an earlier transport blip should not have to wait for the next health pass
  * to become routable again. Deliberately narrow: 'invalid' means a provider
- * confirmed the credential is bad, and only a real validateKey pass clears that.
+ * confirmed the credential is bad, and only a real validateKey pass clears that
+ * status — but a request that just succeeded is stronger evidence than any probe,
+ * so the auth-backoff ladder is always cleared here: the next health pass then
+ * probes immediately and, if the key validates, brings it back to 'healthy'.
  */
 export function markKeyHealthyFromRequest(keyId: number): void {
   try {
     getDb()
-      .prepare("UPDATE api_keys SET status = 'healthy', last_health_error = NULL WHERE id = ? AND status = 'error'")
+      .prepare(`
+        UPDATE api_keys SET status = 'healthy', last_health_error = NULL,
+               auth_failure_count = 0, auth_backoff_until_ms = NULL
+        WHERE id = ? AND status = 'error'
+      `)
       .run(keyId);
-    failureCount.delete(keyId);
+    // Also clear the ladder for a key not parked at 'error' (e.g. one mid-backoff
+    // at 'invalid' whose traffic just succeeded) so the next pass re-probes it.
+    getDb()
+      .prepare('UPDATE api_keys SET auth_failure_count = 0, auth_backoff_until_ms = NULL WHERE id = ? AND auth_failure_count != 0')
+      .run(keyId);
   } catch {
     // Never let health bookkeeping break a request that already succeeded.
   }
@@ -214,10 +252,10 @@ export function markKeyHealthyFromRequest(keyId: number): void {
 
 // Overlap guard: the scheduled 5-minute pass and wake-recovery re-probes can
 // coincide (or SIGCONT spam can queue several) — concurrent full passes
-// multiply provider validate traffic and let two passes each increment the
-// same genuinely-bad key's failureCount, reaching the auto-disable threshold
-// in fewer wall-clock checks than "3 consecutive checks" intends. A second
-// caller joins the in-flight pass instead of starting another.
+// multiply provider validate traffic and let two passes each advance the same
+// genuinely-bad key's auth-backoff ladder, backing it off faster than the
+// wall-clock ladder intends. A second caller joins the in-flight pass instead
+// of starting another.
 let checkAllInFlight: Promise<HealthPassResult> | null = null;
 
 interface HealthKeyRow {
@@ -226,6 +264,7 @@ interface HealthKeyRow {
   base_url: string | null;
   status: string;
   age_ms: number | null;
+  auth_backoff_until_ms: number | null;
 }
 
 export interface HealthPassOptions {
@@ -245,7 +284,8 @@ export interface HealthPassOptions {
 export interface HealthPassResult {
   /** Keys probed this pass, in the order the pass started them. */
   checkedKeyIds: number[];
-  /** Enabled keys left alone because they were validated recently. */
+  /** Enabled keys left alone because they were validated recently or are inside
+   *  their 401/403 backoff window. */
   skippedKeyIds: number[];
 }
 
@@ -303,15 +343,25 @@ async function runHealthPass(opts: HealthPassOptions): Promise<HealthPassResult>
   const db = getDb();
 
   // age_ms comes from the DB clock (last_checked_at is written as
-  // datetime('now')); the injected `now` above only drives pacing.
+  // datetime('now')); the injected `now` above only drives pacing and backoff
+  // comparison. auth_backoff_until_ms is a real epoch-ms timestamp, so `now`
+  // must be a real clock for backoff to be respected in production.
   const rows = db.prepare(`
-    SELECT id, platform, base_url, status,
+    SELECT id, platform, base_url, status, auth_backoff_until_ms,
            CAST((julianday('now') - julianday(last_checked_at)) * 86400000 AS INTEGER) AS age_ms
     FROM api_keys WHERE enabled = 1
   `).all() as HealthKeyRow[];
 
   const skippedKeyIds: number[] = [];
   const due = rows.filter(row => {
+    // A key inside its 401/403 backoff window is deliberately left alone, even on
+    // a forced "check all now" pass: the ladder already decided when to re-probe
+    // it, and probing early would defeat the backoff. Respecting it here also
+    // stops a manual force from repeatedly hammering a rejected upstream.
+    if (row.auth_backoff_until_ms != null && now() < row.auth_backoff_until_ms) {
+      skippedKeyIds.push(row.id);
+      return false;
+    }
     if (opts.force) return true;
     // A key parked at 'error' is out of rotation until a probe says otherwise
     // (the router writes that status, and last_checked_at with it), so it is
