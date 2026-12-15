@@ -9,7 +9,7 @@ import type {
 import type { QuotaObservationContext } from '../services/provider-quota.js';
 import type { ExtendedSamplingOptions } from '../lib/sampling-params.js';
 import { proxyFetch } from '../lib/proxy.js';
-import { providerTimeoutMs, streamStallTimeoutMs } from '../lib/provider-timeout.js';
+import { providerTimeoutMs, streamStallTimeoutMs, upstreamFirstTokenTimeoutMs } from '../lib/provider-timeout.js';
 import { adaptiveTimeoutMs } from '../lib/adaptive-timeout.js';
 import { extractThinkTagsFromStream } from '../lib/think-tags.js';
 
@@ -376,10 +376,20 @@ export abstract class BaseProvider {
    * it. 0 on either side (env-disabled chat timeout, or disabled watchdog)
    * means the first read is unbounded — the client signal still owns
    * "nobody is listening".
+   *
+   * UPSTREAM_FIRST_TOKEN_TIMEOUT_MS (default 240000, 0 disables) caps that
+   * budget so a permissive platform (e.g. radeon's 600s timeoutMs) can't hold
+   * the first byte past the gateway client's own ~300s request deadline; once
+   * a stream has emitted its first byte it is only bound by the mid-stream
+   * watchdog. A 0 first-byte budget (either side disabled) is left untouched,
+   * honoring an operator who intentionally disabled the per-provider timeout.
+   * Read per call so tests can vary the env.
    */
   protected firstByteBudgetMs(chatTimeoutMs: number, stallTimeoutMs: number): number {
     if (chatTimeoutMs <= 0 || stallTimeoutMs <= 0) return 0;
-    return Math.max(chatTimeoutMs, stallTimeoutMs);
+    const budget = Math.max(chatTimeoutMs, stallTimeoutMs);
+    const capMs = upstreamFirstTokenTimeoutMs();
+    return capMs > 0 ? Math.min(budget, capMs) : budget;
   }
 
   /** Distinct wording for a first-byte timeout (vs a mid-stream stall) so the

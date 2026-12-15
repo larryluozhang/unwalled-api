@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 
 // Mock only routeRequest so we don't need real provider keys; keep the rest of
 // the router module (recordSuccess / recordRateLimitHit) intact.
@@ -12,6 +12,7 @@ import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { setStickyModel } from '../../routes/proxy.js';
+import type { ChatCompletionChunk } from '@freellmapi/shared/types.js';
 
 function fakeRoute(provider: any) {
   return { provider, modelId: 'fake-model', modelDbId: 9999, apiKey: 'k', keyId: 1, platform: 'fake', displayName: 'Fake Model' };
@@ -442,6 +443,94 @@ describe('POST /v1/responses (#96)', () => {
     expect(status).toBe(400);
     expect(body.error.type).toBe('invalid_request_error');
     expect(body.error.message).toContain('rejected the request as invalid');
+  });
+});
+
+describe('POST /v1/responses pre-commit SSE keepalive', () => {
+  let app: Express;
+  let key: string;
+
+  beforeAll(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    app = createApp();
+    key = getUnifiedApiKey();
+  });
+
+  afterEach(() => {
+    delete process.env.RESPONSES_PRECOMMIT_KEEPALIVE_MS;
+    delete process.env.RESPONSES_PRECOMMIT_KEEPALIVE_GRACE_MS;
+    vi.restoreAllMocks();
+  });
+
+  /** Mock a slow stream: no output until `delayMs`, then a completion. */
+  function slowStream(delayMs: number, thenThrow = false): AsyncGenerator<ChatCompletionChunk> {
+    return (async function* () {
+      await new Promise(r => setTimeout(r, delayMs));
+      if (thenThrow) throw new Error('upstream died mid-prefill');
+      yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { role: 'assistant', content: 'hi there' }, finish_reason: null }] };
+      yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+    })();
+  }
+  it('slow first byte: emits `: keepalive\n` (no blank line), keeps the client alive, then completes normally', async () => {
+    // Grace 100ms → first keepalive; interval 50ms → a second one before the
+    // first meaningful byte at 250ms. The header flush is what proves the client
+    // stayed connected; the stream then commits and finishes.
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_GRACE_MS = '100';
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_MS = '50';
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      streamChatCompletion: () => slowStream(250),
+    }));
+
+    const { status, text, contentType } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(200);
+    expect(contentType).toContain('text/event-stream');
+    // Exactly one `\n` per keepalive — never a `\n\n` (that would terminate a
+    // frame). Three keepalives fire (100ms, 150ms, 200ms) before the 250ms
+    // first byte; the next interval would fire at 250ms but commit() stops the
+    // timer first, so the count is exactly 3.
+    expect((text.match(/: keepalive\n/g) ?? [])).toHaveLength(3);
+    // The byte right after a keepalive's `\n` is another `:` (next frame), never
+    // a blank line — i.e. no `\n\n` following a keepalive.
+    expect(text).not.toContain(': keepalive\n\n');
+    // The stream still commits and completes normally after the keepalives.
+    expect(text).toContain('event: response.completed');
+  });
+
+  it('fast pre-commit failure: returns HTTP 502 JSON with NO keepalive (grace not yet reached)', async () => {
+    // Grace is far beyond the failure time, so nothing is flushed → the HTTP 502
+    // status is still writable. A plain (non-retryable) Error routes to onFatal.
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_GRACE_MS = '30000';
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_MS = '50';
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() { throw new Error('boom'); },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(502);
+    expect(text).not.toContain(': keepalive');
+    expect(text).not.toContain('event: response.failed');
+    expect(JSON.parse(text).error).toBeTruthy();
+  });
+
+  it('upstream failure after a keepalive flushed: ends as SSE response.failed, never a headers-sent crash', async () => {
+    // Grace 80ms fires a keepalive (HTTP 200 headers on the wire); the upstream
+    // then dies at 150ms. The pre-commit catch must not try to write a JSON 502
+    // (that would crash with ERR_HTTP_HEADERS_SENT) — it sends response.failed.
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_GRACE_MS = '80';
+    process.env.RESPONSES_PRECOMMIT_KEEPALIVE_MS = '40';
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      streamChatCompletion: () => slowStream(150, true),
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(200); // headers already 200 via the keepalive
+    expect(text).toContain(': keepalive');
+    expect(text).toContain('event: response.failed');
+    expect(text).toContain('"status":"failed"');
   });
 });
 

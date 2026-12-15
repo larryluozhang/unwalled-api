@@ -33,6 +33,7 @@ const STALL_ENV_VARS = [
   'PROVIDER_STREAM_STALL_TIMEOUT_GOOGLE',
   'PROVIDER_TIMEOUT_GROQ',
   'PROVIDER_TIMEOUT_GOOGLE',
+  'UPSTREAM_FIRST_TOKEN_TIMEOUT_MS',
 ];
 
 function makeProvider(timeoutMs: number): OpenAICompatProvider {
@@ -271,5 +272,59 @@ describe('client abort composition under the grace period (#601 non-regression)'
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+});
+
+describe('UPSTREAM_FIRST_TOKEN_TIMEOUT_MS cap on the first-byte budget', () => {
+  // radeon registers timeoutMs=600_000 (long reasoning runs), which would give
+  // a first-byte budget of 600s — longer than the gateway client's ~300s whole-
+  // request deadline. The cap keeps TTFT bounded while leaving mid-stream and
+  // non-streaming (timeoutBounds:'request') reads untouched.
+
+  it('caps a permissive platform\u2019s first-byte budget so a silent stream dies at the cap, not the full chat timeout', async () => {
+    // Chat timeout 600s (radeon-like), stall 100ms → uncapped budget 600s. The
+    // cap at 300ms must fire at ~300ms with the first-byte wording.
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '100';
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = '300';
+    const provider = makeProvider(600_000);
+    vi.spyOn(global, 'fetch').mockResolvedValue(delayedSseResponse([
+      { afterMs: 900, data: CONTENT_FRAME + FINISH_FRAME },
+    ]));
+
+    const err = await collect(provider.streamChatCompletion('k', MESSAGES, 'm')).then(() => null, e => e);
+    expect(err).not.toBeNull();
+    expect(err.message).toContain('no first byte within 300ms');
+    expect(isRetryableError(err)).toBe(true);
+  });
+
+  it('a stream that emits its first byte quickly is never cut short by the cap', async () => {
+    // First byte at 100ms — inside the 300ms cap. The rest of the stream may
+    // run longer than the cap would allow if it applied to the whole body; it
+    // must NOT (the cap only bounds the first read, then the stall watchdog
+    // takes over). Deliver a completion and assert it succeeds.
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '60000';
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = '300';
+    const provider = makeProvider(600_000);
+    vi.spyOn(global, 'fetch').mockResolvedValue(delayedSseResponse([
+      { afterMs: 100, data: CONTENT_FRAME },
+      { afterMs: 400, data: FINISH_FRAME },
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
+  });
+
+  it('0 disables the cap, restoring the full permissive first-byte budget', async () => {
+    // UPSTREAM_FIRST_TOKEN_TIMEOUT_MS=0 leaves the 600s budget intact: a first
+    // byte at 400ms succeeds despite a (disabled) 300ms cap.
+    process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '60000';
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = '0';
+    const provider = makeProvider(600_000);
+    vi.spyOn(global, 'fetch').mockResolvedValue(delayedSseResponse([
+      { afterMs: 400, data: CONTENT_FRAME + FINISH_FRAME },
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion('k', MESSAGES, 'm'));
+    expect(chunks.map(c => c.choices?.[0]?.delta?.content ?? '')).toContain('hello');
   });
 });

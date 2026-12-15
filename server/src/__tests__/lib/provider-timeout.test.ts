@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_STREAM_STALL_TIMEOUT_MS,
+  DEFAULT_UPSTREAM_FIRST_TOKEN_TIMEOUT_MS,
   providerTimeoutEnvName,
   providerTimeoutMs,
   resetTimeoutWarnings,
   streamStallTimeoutMs,
+  upstreamFirstTokenTimeoutMs,
 } from '../../lib/provider-timeout.js';
 
 // Per-provider timeout overrides (issue #547, reworked from PR #509).
@@ -15,6 +17,7 @@ afterEach(() => {
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA;
   delete process.env.PROVIDER_STREAM_STALL_TIMEOUT_GROQ;
+  delete process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS;
   resetTimeoutWarnings();
   vi.restoreAllMocks();
 });
@@ -101,6 +104,26 @@ describe('streamStallTimeoutMs', () => {
     process.env.PROVIDER_STREAM_STALL_TIMEOUT_MS = '240000';
     process.env.PROVIDER_STREAM_STALL_TIMEOUT_NVIDIA = 'ninety';
     expect(streamStallTimeoutMs('nvidia')).toBe(240_000);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('upstreamFirstTokenTimeoutMs', () => {
+  it('defaults to 240s (covers radeon\u2019s 600s timeoutMs without harming sub-minute streams)', () => {
+    expect(upstreamFirstTokenTimeoutMs()).toBe(DEFAULT_UPSTREAM_FIRST_TOKEN_TIMEOUT_MS);
+  });
+
+  it('honors UPSTREAM_FIRST_TOKEN_TIMEOUT_MS, including 0 to disable the cap', () => {
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = '120000';
+    expect(upstreamFirstTokenTimeoutMs()).toBe(120_000);
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = '0';
+    expect(upstreamFirstTokenTimeoutMs()).toBe(0);
+  });
+
+  it('ignores malformed values and keeps the default', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    process.env.UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = 'ninety';
+    expect(upstreamFirstTokenTimeoutMs()).toBe(DEFAULT_UPSTREAM_FIRST_TOKEN_TIMEOUT_MS);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });

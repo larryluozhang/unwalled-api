@@ -52,6 +52,37 @@ function isAutoModel(modelId: string | undefined): boolean {
   return lower === AUTO_MODEL_ID || lower.startsWith(`${AUTO_MODEL_ID}:`);
 }
 
+// Pre-commit SSE keepalive: a client (Kimi Code) holds a ~300s
+// hardcoded wall-clock deadline on the WHOLE request. Upstreams like radeon can
+// stall the first token for minutes (or hang entirely), so a healthy slow stream
+// that hasn't committed yet can be killed by the client's idle timer before the
+// first meaningful byte arrives. We write an SSE comment line `: keepalive\n`
+// (exactly one `\n` — a blank line would terminate an event-frame) so the
+// client sees the socket is alive, WITHOUT advancing the commit point: headers
+// travel on the first flush, so a keepalive makes a later HTTP 502/503
+// impossible. The grace window below keeps fast-fail 502 for the first seconds
+// — only once a slow model is clearly in play does keepalive trade away the
+// pre-commit error status for connection survival.
+const PRECOMMIT_KEEPALIVE_DEFAULT_MS = 15_000;
+const PRECOMMIT_KEEPALIVE_GRACE_DEFAULT_MS = 20_000;
+
+function readEnvMs(name: string, defaultMs: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return defaultMs;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) && n >= 0 ? n : defaultMs;
+}
+
+/** Keepalive interval; 0 disables pre-commit keepalive entirely. */
+function precommitKeepaliveIntervalMs(): number {
+  return readEnvMs('RESPONSES_PRECOMMIT_KEEPALIVE_MS', PRECOMMIT_KEEPALIVE_DEFAULT_MS);
+}
+
+/** How long to wait for a first meaningful byte before the first keepalive. */
+function precommitKeepaliveGraceMs(): number {
+  return readEnvMs('RESPONSES_PRECOMMIT_KEEPALIVE_GRACE_MS', PRECOMMIT_KEEPALIVE_GRACE_DEFAULT_MS);
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // OpenAI Responses API shim (POST /v1/responses).
 //
@@ -774,6 +805,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   // in-flight upstream instead of waiting for a stalled attempt to time out.
   const hedgeAbort = new AbortController();
   res.on('close', () => {
+    stopKeepalive();
     if (!res.writableEnded) {
       clientGone = true;
       clientAbort.abort(newClientAbortError());
@@ -792,6 +824,51 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     res.write(`event: ${event}\n`);
     res.write(`data: ${JSON.stringify({ type: event, sequence_number: seq++, ...payload })}\n\n`);
   };
+
+  // Pre-commit keepalive (see the env-readers above). Only while the stream
+  // is NOT committed does a keepalive make sense: once commit() has put the
+  // skeleton on the wire the client's idle timer resets on every real event,
+  // so we stop. `keepaliveFlushed` tracks whether any keepalive left, because
+  // a flushed keepalive means the HTTP 200 headers are already on the wire and
+  // a later pre-commit failure can no longer return an HTTP 502/503 — it must
+  // surface as an SSE response.failed instead (see onExhausted/onFatal).
+  let keepaliveTimer: ReturnType<typeof setTimeout> | undefined;
+  let keepaliveFlushed = false;
+  const stopKeepalive = () => {
+    if (keepaliveTimer) { clearTimeout(keepaliveTimer); keepaliveTimer = undefined; }
+  };
+  const keepaliveInterval = precommitKeepaliveIntervalMs();
+  const armKeepalive = () => {
+    if (!stream || keepaliveInterval <= 0) return;
+    const writeKeepalive = () => {
+      if (streamStarted || clientGone || res.writableEnded) { stopKeepalive(); return; }
+      if (!keepaliveFlushed) {
+        // First keepalive: this flush is what puts the HTTP 200 SSE headers on
+        // the wire (commit() later re-sets them — a no-op once sent). Without
+        // this the client would see a text/plain body, not text/event-stream.
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+      }
+      keepaliveFlushed = true;
+      // Exactly one `\n` — an SSE comment frame is `: text\n`. A `\n\n` would
+      // terminate an event-frame and confuse the client's SSE parser.
+      res.write(': keepalive\n');
+      res.flush?.();
+    };
+    const schedule = (delay: number) => {
+      keepaliveTimer = setTimeout(() => {
+        if (streamStarted || clientGone || res.writableEnded) return;
+        writeKeepalive();
+        schedule(keepaliveInterval);
+      }, delay);
+    };
+    schedule(precommitKeepaliveGraceMs());
+  };
+  // "Headers on the wire": either the skeleton committed OR a keepalive flushed.
+  const headersOnWire = () => streamStarted || keepaliveFlushed;
+
+  armKeepalive();
 
   const sameRouteTransientRetry = shouldUseSameRouteTransientRetry(
     groupChain ?? resolvedChain?.chain,
@@ -872,11 +949,18 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
         const commit = () => {
           if (streamStarted) return;
           if (ttfbMs === null) ttfbMs = Date.now() - start;
-          res.setHeader('Content-Type', 'text/event-stream');
-          res.setHeader('Cache-Control', 'no-cache');
-          res.setHeader('Connection', 'keep-alive');
-          res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
-          setFallbackHeaders(res, attempt, attemptLog);
+          // A pre-commit keepalive already flushed the SSE headers, so the
+          // first byte put the HTTP 200 headers on the wire — any further
+          // res.setHeader would throw ERR_HTTP_HEADERS_SENT. The keepalive path
+          // set the content-type already; the routed-via/fallback headers are
+          // skipped in that rare case (a diagnostic nicety, not a contract).
+          if (!keepaliveFlushed) {
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Routed-Via', routedViaValue(route.platform, route.modelId));
+            setFallbackHeaders(res, attempt, attemptLog);
+          }
           const skeleton = {
             id: responseId, object: 'response', created_at: nowUnix(),
             status: 'in_progress', model: route.modelId, output: [], output_text: '',
@@ -884,6 +968,9 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
           sse('response.created', { response: skeleton });
           sse('response.in_progress', { response: skeleton });
           streamStarted = true;
+          // Real output is on the wire — every future event resets the client's
+          // idle timer, so the keepalive is no longer needed.
+          stopKeepalive();
           // Committed: the answer is on its way, so the retry budget must no
           // longer cancel this attempt (it could not fail over now anyway).
           ctx.disarmHedge();
@@ -1141,8 +1228,12 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
           if (isClientAbortError(streamErr)) throw streamErr;
           // A committed stream can't fail over (bytes already sent) — surface a
           // response.failed event honestly and stop. A pre-commit failure throws
-          // through to the shared loop for cooldown + failover.
-          if (streamStarted) {
+          // through to the shared loop for cooldown + failover. Once a keepalive
+          // has flushed, the 200 headers are on the wire too, so that path must
+          // also end as an SSE failed event rather than let onExhausted write a
+          // JSON status.
+          if (streamStarted || keepaliveFlushed) {
+            stopKeepalive();
             const safe = sanitizeProviderErrorMessage(streamErr.message);
             traceRouteEvent('Responses', {
               event: 'fail',
@@ -1289,11 +1380,22 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
       logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, 0, latency, safeError, null, null, null, 'http');
     },
     onFatal: (route, err, attempt) => {
-      setFallbackHeaders(res, attempt, attemptLog);
-      res.status(502).json({ error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(err.message)}`, type: 'provider_error' } });
+      stopKeepalive();
+      // A flushed keepalive (or a committed stream) already put the HTTP 200
+      // headers on the wire — a JSON 502 here would crash on
+      // ERR_HTTP_HEADERS_SENT. Surface the honest error as an SSE failed event
+      // instead.
+      if (headersOnWire()) {
+        sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(err.message)}`, type: 'provider_error' } } });
+        res.end();
+      } else {
+        setFallbackHeaders(res, attempt, attemptLog);
+        res.status(502).json({ error: { message: `Provider error (${route.displayName}): ${sanitizeProviderErrorMessage(err.message)}`, type: 'provider_error' } });
+      }
     },
     onRoutingExhausted: (lastError, routeErr, exhaustion, info) => {
-      if (streamStarted) {
+      stopKeepalive();
+      if (headersOnWire()) {
         // Headers are already on the wire — the honest status/Retry-After can
         // only travel in the failed-event payload.
         sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: exhaustionErrorPayload(exhaustion) } });
@@ -1305,9 +1407,11 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
       }
     },
     onExhausted: (exhaustion, info) => {
-      // The streaming skeleton may already be on the wire — close the SSE stream
-      // with a failed event instead of writing JSON onto a committed response.
-      if (streamStarted) {
+      stopKeepalive();
+      // The streaming skeleton (or a keepalive) may already be on the wire —
+      // close the SSE stream with a failed event instead of writing JSON onto
+      // a response whose HTTP 200 headers have left.
+      if (headersOnWire()) {
         sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: exhaustionErrorPayload(exhaustion) } });
         res.end();
       } else {

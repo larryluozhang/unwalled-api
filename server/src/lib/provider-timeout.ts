@@ -69,6 +69,16 @@ export function streamStallTimeoutMs(platform?: string): number {
   return parseTimeoutEnv(streamStallTimeoutEnvName(platform), globalMs);
 }
 
+export const DEFAULT_UPSTREAM_FIRST_TOKEN_TIMEOUT_MS = 240_000;
+
+/** Global cap on time-to-first-byte for streaming calls, so a permissive
+ * per-provider timeout (e.g. radeon's 600s) can't hold the first byte past the
+ * gateway client's own ~300s request deadline. 0 disables. Resolved per call
+ * so tests can vary the env. Applied in BaseProvider.firstByteBudgetMs. */
+export function upstreamFirstTokenTimeoutMs(): number {
+  return parseTimeoutEnv('UPSTREAM_FIRST_TOKEN_TIMEOUT_MS', DEFAULT_UPSTREAM_FIRST_TOKEN_TIMEOUT_MS);
+}
+
 /** Test hook: forget which malformed values have already been warned about. */
 export function resetTimeoutWarnings(): void {
   warned.clear();
