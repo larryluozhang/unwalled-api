@@ -608,21 +608,18 @@ function CompressionSection({ state }: { state: CompressionState }) {
           ))}
         </ul>
       </Row>
-      <Row
-        label={t('settings.compressionRecentTitle')}
-        hint={t('settings.compressionRecentHelp')}
-        control={(
-          <button
-            type="button"
-            onClick={() => void reloadHistory()}
-            disabled={busy !== null}
-            className="rounded-lg border px-2.5 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-50"
-          >
-            {busy === 'refresh' ? t('common.applying') : t('settings.compressionRefreshHistory')}
-          </button>
-        )}
-      >
+      <Row label={t('settings.compressionRecentTitle')} hint={t('settings.compressionRecentHelp')}>
         <div className="space-y-3">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void reloadHistory()}
+              disabled={busy !== null}
+              className="rounded-lg border px-2.5 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-50"
+            >
+              {busy === 'refresh' ? t('common.applying') : t('settings.compressionRefreshHistory')}
+            </button>
+          </div>
           <div className="space-y-1.5">
             <p className="text-[11px] font-medium text-muted-foreground">{t('settings.compressionRecentArchives')}</p>
             {archives.length === 0 ? (
