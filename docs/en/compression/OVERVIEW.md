@@ -16,6 +16,7 @@ compression, and the statistics/history/preview APIs.
 | File | Description |
 | --- | --- |
 | [01-compression-pipeline.md](01-compression-pipeline.md) | Complete reference for compression modes, engines, fidelity gates, adaptive triggering, tool-output filters, settings APIs, and MCP tool access. |
+| [02-operations-guide.md](02-operations-guide.md) | Operations guide for 1.3.20+: enabling MCP, switching to `standard`, connecting Kimi Code to `compression_retrieve`, observability, and rollback. |
 
 ## Related
 

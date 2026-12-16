@@ -9,6 +9,7 @@
 | 文件 | 范围 |
 |------|-------|
 | [`01-compression-pipeline.md`](01-compression-pipeline.md) | 压缩模式、引擎、保真度门槛、自适应触发、工具输出过滤器、CCR 原文存档、live-zone 增量压缩、设置/统计/历史 API 与 MCP 工具访问的完整参考。 |
+| [`02-operations-guide.md`](02-operations-guide.md) | 1.3.20+ 运维操作手册：开启 MCP、切换 `standard` 模式、Kimi Code 接入 `compression_retrieve`、观测与回滚。 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 本域文档修订历史 |
 
 ## 导航
