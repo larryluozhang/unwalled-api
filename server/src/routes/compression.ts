@@ -83,6 +83,12 @@ compressionRouter.post('/preview', (req: Request, res: Response) => {
     targetTokens: typeof targetTokens === 'number' && targetTokens > 0 ? Math.floor(targetTokens) : undefined,
     tools,
     recordStats: false,
+    requestId: typeof req.headers['x-request-id'] === 'string'
+      ? req.headers['x-request-id']
+      : Array.isArray(req.headers['x-request-id']) ? req.headers['x-request-id'][0] : undefined,
+    sessionKey: typeof req.headers['x-session-id'] === 'string'
+      ? req.headers['x-session-id']
+      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   res.json({
     mode: result.mode,

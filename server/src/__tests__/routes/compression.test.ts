@@ -191,4 +191,23 @@ describe('compression routes and chat integration', () => {
     const history = await request('GET', '/api/compression/history?limit=3');
     expect(history.body.rows.length).toBeLessThanOrEqual(3);
   });
+
+  it('populates request_id and session_key in the history endpoint from headers', async () => {
+    const reqId = 'req-abc-12345';
+    const sessId = 'sess-xyz-67890';
+    await request('POST', '/api/compression/preview', {
+      mode: 'standard',
+      messages: [{ role: 'user', content: 'hello   \n\n\n\nworld with session' }],
+    }, {
+      'x-request-id': reqId,
+      'x-session-id': sessId,
+    });
+    const history = await request('GET', '/api/compression/history?limit=5');
+    expect(history.status).toBe(200);
+    expect(history.body.rows.length).toBeGreaterThan(0);
+    const row = history.body.rows[0];
+    expect(row.request_id).toBe(reqId);
+    expect(row.session_key).toBe(sessId);
+  });
+
 });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@freellmapi/shared/types.js';
 import { initDb } from '../../db/index.js';
 import {
@@ -27,7 +27,8 @@ import { clearCompressionStats, getCompressionStats } from '../../services/compr
 import type { CompressionConfig, CompressionMode } from '../../services/compression/types.js';
 import goldenCorpus from '../fixtures/compression-golden.json';
 import { computeCacheKey } from '../../services/cache.js';
-import { archiveOriginal, retrieveArchived, ARCHIVE_TTL_MS, ARCHIVE_MAX_CHARS } from '../../services/compression/archive.js';
+import { archiveOriginal, retrieveArchived, ARCHIVE_TTL_MS, ARCHIVE_MAX_CHARS, ARCHIVE_THRESHOLD_CHARS } from '../../services/compression/archive.js';
+import * as archiveModule from '../../services/compression/archive.js';
 import { computeLiveZoneStartIndex } from '../../services/compression/live-zone.js';
 
 function config(mode: CompressionMode, patch: Partial<CompressionConfig> = {}): CompressionConfig {
@@ -278,6 +279,54 @@ describe('compression engines', () => {
     expect(output).toContain('exit_code=1');
     expect(output.length).toBeLessThan(lines.join('\n').length);
     expect(result.stats.discardedByGate).toEqual([]);
+  });
+
+  it('keeps oversized tool output unchanged when it exceeds the archive cap', () => {
+    const big = 'x'.repeat(ARCHIVE_MAX_CHARS + 1000);
+    const result = compressRequest([
+      msg('assistant', '', {
+        tool_calls: [{
+          id: 'big_out',
+          type: 'function',
+          function: { name: 'run_command', arguments: '{"command":"cat big.log"}' },
+        }],
+      }),
+      msg('tool', big, { tool_call_id: 'big_out' }),
+    ], { config: config('standard'), recordStats: false });
+    // Oversized content cannot be archived — must be returned unchanged.
+    expect(result.messages[1].content).toBe(big);
+    expect(result.stats.archivedCount ?? 0).toBe(0);
+  });
+
+  it('keeps oversized superseded read unchanged when it exceeds the archive cap', () => {
+    const big = 'y'.repeat(ARCHIVE_MAX_CHARS + 1000);
+    const result = compressRequest([
+      msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/big.ts"}' } }] }),
+      msg('tool', big, { tool_call_id: 'r1' }),
+      msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/big.ts"}' } }] }),
+      msg('tool', big, { tool_call_id: 'r2' }),
+    ], { config: config('standard'), recordStats: false });
+    // Oversized content cannot be archived — both reads must stay unchanged.
+    expect(result.messages[1].content).toBe(big);
+    expect(result.messages[3].content).toBe(big);
+  });
+
+  it('keeps the original when archiving fails (fail-safe)', () => {
+    const big = 'archive-failure-payload '.repeat(50);
+    const spy = vi.spyOn(archiveModule, 'archiveOriginal').mockImplementation(() => {
+      throw new Error('archive write failed');
+    });
+    try {
+      const result = compressRequest([
+        msg('assistant', '', { tool_calls: [{ id: 'af', type: 'function', function: { name: 'run_command', arguments: '{"command":"npm run build"}' } }] }),
+        msg('tool', big, { tool_call_id: 'af' }),
+      ], { config: config('standard'), recordStats: false });
+      // Fail-safe: when archive fails, the original must be kept unchanged.
+      expect(result.messages[1].content).toBe(big);
+      expect(result.stats.archivedCount ?? 0).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('supersedes an earlier read only when the later copy preserves protected facts', () => {

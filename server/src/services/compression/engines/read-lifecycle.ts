@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { registerEngine } from '../registry.js';
 import { textContent, withTextContent } from '../helpers.js';
-import { archiveOriginal, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
+import { archiveOriginal, ARCHIVE_MAX_CHARS, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
 import type { CompressionEngine, ToolCallOrigin } from '../types.js';
 
 const READ_TOOLS = new Set(['read', 'read_file', 'view', 'cat', 'open_file', 'get_file']);
@@ -69,12 +69,23 @@ const readLifecycleEngine: CompressionEngine = {
       const next = `[read superseded — "${path}" was re-read or modified later]`;
       const removedChars = content.length - next.length;
       if (removedChars >= ARCHIVE_THRESHOLD_CHARS) {
-        const ref = archiveOriginal(content);
+        // Oversized content cannot be archived — keep the original unchanged
+        // rather than irreversibly deleting what cannot be recovered.
+        if (content.length > ARCHIVE_MAX_CHARS) return message;
+        let ref: string | null = null;
+        try {
+          ref = archiveOriginal(content);
+        } catch {
+          // Archive failure is fail-safe: keep the original untouched.
+          ref = null;
+        }
         if (ref) {
           archivedRefs.push(ref);
           archivedChars += content.length;
           return withTextContent(message, `${next}\n[full output archived: ${ref}]\n`);
         }
+        // No archive reference produced — fail-safe: keep the original.
+        return message;
       }
       return withTextContent(message, next);
     });

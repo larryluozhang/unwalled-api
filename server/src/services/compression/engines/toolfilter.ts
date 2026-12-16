@@ -4,7 +4,7 @@ import { hasProtectedSpan } from '../preservation.js';
 import { textContent, withTextContent } from '../helpers.js';
 import { BUILTIN_FILTERS, type ToolFilterRule } from './filter-definitions.js';
 import { loadCustomFilters } from './custom-filters.js';
-import { archiveOriginal, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
+import { archiveOriginal, ARCHIVE_MAX_CHARS, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
 import type { CompressionEngine, ToolCallOrigin } from '../types.js';
 
 // eslint-disable-next-line no-control-regex -- matching ANSI escapes is the point.
@@ -198,12 +198,23 @@ const toolFilterEngine: CompressionEngine = {
       // so a client can retrieve the full output through compression_retrieve.
       const removedChars = content.length - next.length;
       if (removedChars >= ARCHIVE_THRESHOLD_CHARS) {
-        const ref = archiveOriginal(content);
+        // Oversized content cannot be archived — keep the original unchanged
+        // rather than irreversibly deleting what cannot be recovered.
+        if (content.length > ARCHIVE_MAX_CHARS) return message;
+        let ref: string | null = null;
+        try {
+          ref = archiveOriginal(content);
+        } catch {
+          // Archive failure is fail-safe: keep the original untouched.
+          ref = null;
+        }
         if (ref) {
           archivedRefs.push(ref);
           archivedChars += content.length;
           return withTextContent(message, `${next}\n[full output archived: ${ref}]\n`);
         }
+        // No archive reference produced — fail-safe: keep the original.
+        return message;
       }
       return withTextContent(message, next);
     });
