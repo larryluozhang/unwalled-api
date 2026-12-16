@@ -1735,6 +1735,10 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     header: req.headers['x-freellm-compress'],
     tools,
     cacheControlPrefixLength,
+    requestId: requestGroupId,
+    sessionKey: Array.isArray(req.headers['x-session-id'])
+      ? req.headers['x-session-id'][0]
+      : typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'] : undefined,
   });
   messages = compressionResult.messages;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));

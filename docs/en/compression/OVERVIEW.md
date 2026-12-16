@@ -8,7 +8,8 @@ This domain covers the prompt and context compression pipeline that reduces requ
 size before cache lookup, token budgeting, and routing. It documents the
 compression modes (lossless, standard, aggressive), the individual engines,
 preservation guarantees and fidelity gates, per-request controls, custom
-tool-output filters, and the statistics/preview APIs.
+tool-output filters, CCR original-text archiving, live-zone incremental
+compression, and the statistics/history/preview APIs.
 
 ## File index
 

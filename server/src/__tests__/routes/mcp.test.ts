@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getDb, getUnifiedApiKey, setSetting } from '../../db/index.js';
+import { archiveOriginal } from '../../services/compression/archive.js';
 
 let app: Express;
 
@@ -127,10 +128,10 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     expect(data.top_models.some((m: any) => m.model_id === 'test-model')).toBe(true);
   });
 
-  it('lists the seven gateway tools with schemas', async () => {
+  it('lists all gateway tools with schemas', async () => {
     const { body } = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names = body.result.tools.map((t: any) => t.name).sort();
-    expect(names).toEqual(['cache_stats', 'compression_stats', 'list_models', 'provider_health', 'routing_info', 'set_routing_strategy', 'usage_summary']);
+    expect(names).toEqual(['cache_stats', 'compression_retrieve', 'compression_stats', 'list_models', 'provider_health', 'routing_info', 'set_routing_strategy', 'usage_summary']);
     for (const tool of body.result.tools) {
       expect(tool.description.length).toBeGreaterThan(20);
       expect(tool.inputSchema.type).toBe('object');
@@ -201,4 +202,37 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     server.close();
     expect(res.status).toBe(405);
   });
+
+  it('compression_retrieve returns the archived original for a ccr reference', async () => {
+    const originalText = 'large tool output that was archived during compression';
+    const ref = archiveOriginal(originalText, 'test-session');
+    expect(ref).toMatch(/^ccr:/);
+
+    const { body } = await rpc({
+      jsonrpc: '2.0', id: 10, method: 'tools/call',
+      params: { name: 'compression_retrieve', arguments: { hash: ref } },
+    });
+    expect(body.result.isError).toBeUndefined();
+    const result = toolResultJson(body);
+    expect(result.original).toBe(originalText);
+  });
+
+  it('compression_retrieve reports an error for a missing reference', async () => {
+    const { body } = await rpc({
+      jsonrpc: '2.0', id: 11, method: 'tools/call',
+      params: { name: 'compression_retrieve', arguments: { hash: 'ccr:deadbeef' } },
+    });
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0].text).toContain('not found');
+  });
+
+  it('compression_retrieve requires a hash argument', async () => {
+    const { body } = await rpc({
+      jsonrpc: '2.0', id: 12, method: 'tools/call',
+      params: { name: 'compression_retrieve', arguments: {} },
+    });
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0].text).toContain('hash');
+  });
+
 });

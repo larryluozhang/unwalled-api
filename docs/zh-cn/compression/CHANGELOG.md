@@ -4,6 +4,10 @@
 
 `docs/compression/` 的文档修订历史。最近的在前。
 
+## 2026-12-16 —— CCR 原文存档、Live-zone 增量压缩、按请求统计落库
+
+- **che.54** `docs(compression): CCR original-text archive, live-zone incremental compression, per-request stats history` — 有损引擎删除工具输出前存档原文，压缩结果附 `ccr:<hash>` 引用；`liveZoneOnly` 默认开启保护上游 prompt-cache 前缀；新增 `GET /api/compression/history`。
+
 ## 2026-08-23 —— 领域创建
 
 - **36850e8** `docs(compression): fold pipeline guide into compression domain` — `docs/compression.md` → `docs/en/compression/01-compression-pipeline.md`，补 `OVERVIEW.md` + `CHANGELOG.md`。（经 #979 合入）

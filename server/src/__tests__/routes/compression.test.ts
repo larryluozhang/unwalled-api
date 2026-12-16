@@ -163,4 +163,51 @@ describe('compression routes and chat integration', () => {
     const current = await request('GET', '/api/settings/compression');
     expect(current.body.mode).toBe('off');
   });
+
+  it('records per-request stats and exposes them via the history endpoint', async () => {
+    const preview = await request('POST', '/api/compression/preview', {
+      mode: 'standard',
+      messages: [
+        { role: 'user', content: 'hello   \n\n\n\nworld with some content' },
+      ],
+    });
+    expect(preview.status).toBe(200);
+
+    const history = await request('GET', '/api/compression/history?limit=10');
+    expect(history.status).toBe(200);
+    expect(Array.isArray(history.body.rows)).toBe(true);
+    expect(history.body.rows.length).toBeGreaterThan(0);
+    expect(history.body.rows[0].mode).toBe('standard');
+    expect(history.body.rows[0].original_chars).toBeGreaterThan(0);
+  });
+
+  it('honors the limit parameter on the history endpoint', async () => {
+    for (let i = 0; i < 5; i++) {
+      await request('POST', '/api/compression/preview', {
+        mode: 'lossless',
+        messages: [{ role: 'user', content: `test ${i}   \n\n\n\nspacing` }],
+      });
+    }
+    const history = await request('GET', '/api/compression/history?limit=3');
+    expect(history.body.rows.length).toBeLessThanOrEqual(3);
+  });
+
+  it('populates request_id and session_key in the history endpoint from headers', async () => {
+    const reqId = 'req-abc-12345';
+    const sessId = 'sess-xyz-67890';
+    await request('POST', '/api/compression/preview', {
+      mode: 'standard',
+      messages: [{ role: 'user', content: 'hello   \n\n\n\nworld with session' }],
+    }, {
+      'x-request-id': reqId,
+      'x-session-id': sessId,
+    });
+    const history = await request('GET', '/api/compression/history?limit=5');
+    expect(history.status).toBe(200);
+    expect(history.body.rows.length).toBeGreaterThan(0);
+    const row = history.body.rows[0];
+    expect(row.request_id).toBe(reqId);
+    expect(row.session_key).toBe(sessId);
+  });
+
 });

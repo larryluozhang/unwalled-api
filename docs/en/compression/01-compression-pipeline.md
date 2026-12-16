@@ -81,6 +81,37 @@ Project filters are disabled by default because repositories may be untrusted.
 
 The built-in path is deterministic, synchronous, dependency-light, and provider-neutral. It does not call another model, use a learned token-pruning model, rewrite images, or emit opaque provider-specific compaction blocks. Those approaches can be useful when a compatible upstream provider or agent runtime owns the context state, but silently translating them across providers would weaken the fail-open and fidelity guarantees of this router.
 
+## CCR archive and retrieval
+
+When a lossy engine (`toolfilter`, `read-lifecycle`) removes at least **500 chars**
+from a tool output, it archives the original text in the local SQLite
+`compression_archive` table (24h TTL, 256KB cap) and appends a short reference
+to the compressed output:
+
+```text
+[full output archived: ccr:<hash>]
+```
+
+A client configured with the gateway's `/mcp` surface can call the
+`compression_retrieve` MCP tool with that `ccr:<hash>` reference to recover the
+full original text. References expire with their row, after which retrieval
+returns a clear error. The archive is per-instance (local SQLite) and never
+transmitted to the upstream provider.
+
+## Live-zone incremental compression
+
+`liveZoneOnly` (default `true`) keeps historical turns byte-identical so that
+multi-turn requests preserve the upstream provider's prompt-cache prefix. When
+enabled, lossy engines only rewrite messages at or after the live-zone boundary:
+
+- the last `user` message (and everything after it), or
+- the last message overall when no user turn exists.
+
+Tool results produced by an assistant `tool_calls` turn that answers the last
+user message fall inside the live zone automatically. The existing `prefixFreeze`
+and `cacheControlPrefixLength` protections compose with `liveZoneOnly` — a
+message is rewritten only if it passes all three checks.
+
 ## Settings, preview, and statistics APIs
 
 Authenticated admin clients can use:
@@ -89,5 +120,6 @@ Authenticated admin clients can use:
 - `PUT /api/settings/compression` — update modes, engines, limits, and trust controls.
 - `POST /api/compression/preview` — inspect compressed output and per-engine results without affecting live statistics.
 - `GET /api/compression/stats` — read rolling aggregate and per-engine savings and fidelity-gate discards.
+- `GET /api/compression/history` — read recent per-request compression stats (limit default 50) for dashboard troubleshooting.
 
-MCP clients can read the same live aggregates with the `compression_stats` tool. Statistics contain counts, timings, and estimated savings only; request bodies are never retained.
+MCP clients can read the same live aggregates with the `compression_stats` tool, and recover archived originals with `compression_retrieve`. Statistics contain counts, timings, and estimated savings only; request bodies are never retained.

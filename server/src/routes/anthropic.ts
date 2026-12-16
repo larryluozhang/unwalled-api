@@ -22,7 +22,7 @@ import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput, newInBandProviderError, } from '../lib/error-classify.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 import { logRequest } from '../lib/request-log.js';
-import { extractApiToken, timingSafeStringEqual, getStickyModel, setStickyModel } from './proxy.js';
+import { extractApiToken, timingSafeStringEqual, getStickyModel, setStickyModel, getRequestGroupId } from './proxy.js';
 import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, shouldUseSameRouteTransientRetry, type ExhaustionBody, setFallbackHeaders, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
 import { routedViaValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
@@ -521,6 +521,10 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     // carries a breakpoint, conservatively cap the translated prefix at
     // lossless rather than risk invalidating upstream prompt-cache semantics.
     cacheControlPrefixLength: messageHasCacheControl ? messages.length : (systemHasCacheControl ? 1 : 0),
+    requestId: getRequestGroupId(req),
+    sessionKey: typeof req.headers['x-session-id'] === 'string'
+      ? req.headers['x-session-id']
+      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   messages = compressionResult.messages;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registerEngine } from '../registry.js';
 import { textContent, withTextContent } from '../helpers.js';
+import { archiveOriginal, ARCHIVE_MAX_CHARS, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
 import type { CompressionEngine, ToolCallOrigin } from '../types.js';
 
 const READ_TOOLS = new Set(['read', 'read_file', 'view', 'cat', 'open_file', 'get_file']);
@@ -55,14 +56,46 @@ const readLifecycleEngine: CompressionEngine = {
     });
 
     let readsSuperseded = 0;
+    const archivedRefs: string[] = [];
+    let archivedChars = 0;
     const output = messages.map((message, index) => {
       const path = superseded.get(index);
       const content = textContent(message);
       if (!path || content == null || context.frozenMessageIndexes.has(index)) return message;
+      // Live-zone: when liveZoneOnly is on and this message is before the
+      // boundary, keep it byte-identical to preserve the cache prefix.
+      if (context.liveZoneStartIndex !== undefined && index < context.liveZoneStartIndex) return message;
       readsSuperseded += 1;
-      return withTextContent(message, `[read superseded — "${path}" was re-read or modified later]`);
+      const next = `[read superseded — "${path}" was re-read or modified later]`;
+      const removedChars = content.length - next.length;
+      if (removedChars >= ARCHIVE_THRESHOLD_CHARS) {
+        // Oversized content cannot be archived — keep the original unchanged
+        // rather than irreversibly deleting what cannot be recovered.
+        if (content.length > ARCHIVE_MAX_CHARS) return message;
+        let ref: string | null = null;
+        try {
+          ref = archiveOriginal(content);
+        } catch {
+          // Archive failure is fail-safe: keep the original untouched.
+          ref = null;
+        }
+        if (ref) {
+          archivedRefs.push(ref);
+          archivedChars += content.length;
+          return withTextContent(message, `${next}\n[full output archived: ${ref}]\n`);
+        }
+        // No archive reference produced — fail-safe: keep the original.
+        return message;
+      }
+      return withTextContent(message, next);
     });
-    return { messages: output, details: { readsSuperseded } };
+    return {
+      messages: output,
+      details: {
+        readsSuperseded,
+        ...(archivedRefs.length > 0 ? { archivedRefs, archivedChars } : {}),
+      },
+    };
   },
 };
 

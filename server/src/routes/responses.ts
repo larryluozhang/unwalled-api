@@ -646,6 +646,10 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     header: req.headers['x-freellm-compress'],
     tools,
     cacheControlPrefixLength: hasCacheControl ? messages.length : 0,
+    requestId: requestGroupId,
+    sessionKey: typeof req.headers['x-session-id'] === 'string'
+      ? req.headers['x-session-id']
+      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   messages = compressionResult.messages;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));

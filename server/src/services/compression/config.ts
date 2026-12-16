@@ -33,6 +33,7 @@ export const DEFAULT_COMPRESSION_CONFIG: CompressionConfig = {
   engines: engineDefaults,
   trustProjectFilters: false,
   prefixFreeze: true,
+  liveZoneOnly: true,
 };
 
 const storedConfigSchema = z.object({
@@ -42,6 +43,7 @@ const storedConfigSchema = z.object({
   targetTokens: z.number().int().positive().optional(),
   trustProjectFilters: z.boolean().default(false),
   prefixFreeze: z.boolean().default(true),
+  liveZoneOnly: z.boolean().default(true),
 });
 
 export const compressionUpdateSchema = z.object({
@@ -51,6 +53,7 @@ export const compressionUpdateSchema = z.object({
   targetTokens: z.number().int().positive().nullable().optional(),
   trustProjectFilters: z.boolean().optional(),
   prefixFreeze: z.boolean().optional(),
+  liveZoneOnly: z.boolean().optional(),
 }).strict();
 
 function safeSetting(): string | undefined {
@@ -83,6 +86,7 @@ function mergeDefaults(value: Partial<CompressionConfig>): CompressionConfig {
     ...(value.targetTokens ? { targetTokens: value.targetTokens } : {}),
     trustProjectFilters: value.trustProjectFilters ?? false,
     prefixFreeze: value.prefixFreeze ?? true,
+    liveZoneOnly: value.liveZoneOnly ?? true,
   };
 }
 
@@ -116,6 +120,7 @@ export function setCompressionConfig(update: z.infer<typeof compressionUpdateSch
     engines,
     trustProjectFilters: parsed.trustProjectFilters ?? current.trustProjectFilters,
     prefixFreeze: parsed.prefixFreeze ?? current.prefixFreeze,
+    liveZoneOnly: parsed.liveZoneOnly ?? current.liveZoneOnly,
   };
   if (parsed.autoTriggerEstTokens === null) delete next.autoTriggerEstTokens;
   else if (parsed.autoTriggerEstTokens !== undefined) next.autoTriggerEstTokens = parsed.autoTriggerEstTokens;
