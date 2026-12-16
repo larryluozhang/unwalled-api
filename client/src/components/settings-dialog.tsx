@@ -266,6 +266,7 @@ interface CompressionConfig {
   targetTokens?: number | null
   trustProjectFilters: boolean
   prefixFreeze: boolean
+  liveZoneOnly: boolean
 }
 
 interface CompressionStats {
@@ -273,6 +274,26 @@ interface CompressionStats {
   compressedRequests: number
   estSavedTokens: number
   savingsPercent: number
+}
+
+interface CompressionHistoryRow {
+  id: number
+  session_key: string | null
+  mode: CompressionMode
+  original_chars: number
+  compressed_chars: number
+  archived_count: number
+  archived_chars: number
+  discard_reasons: string | null
+  created_at_ms: number
+}
+
+interface CompressionArchiveRow {
+  id: string
+  original_chars: number
+  session_key: string | null
+  created_at_ms: number
+  expires_at_ms: number
 }
 
 // Engine ids as registered on the server (server/src/services/compression/engines),
@@ -451,8 +472,18 @@ function useCompressionSettings(open: boolean) {
   const { t } = useI18n()
   const [config, setConfig] = useState<CompressionConfig | null>(null)
   const [stats, setStats] = useState<CompressionStats | null>(null)
-  const [busy, setBusy] = useState<'load' | 'save' | 'preview' | null>('load')
+  const [history, setHistory] = useState<CompressionHistoryRow[]>([])
+  const [archives, setArchives] = useState<CompressionArchiveRow[]>([])
+  const [busy, setBusy] = useState<'load' | 'save' | 'preview' | 'refresh' | null>('load')
   const [error, setError] = useState('')
+
+  const refreshHistory = useCallback(async () => {
+    const data = await apiFetch<{ rows: CompressionHistoryRow[]; archives: CompressionArchiveRow[] }>(
+      '/api/compression/history?limit=8',
+    )
+    setHistory(data.rows)
+    setArchives(data.archives ?? [])
+  }, [])
 
   useEffect(() => {
     if (!open) return
@@ -460,10 +491,13 @@ function useCompressionSettings(open: boolean) {
     Promise.all([
       apiFetch<CompressionConfig>('/api/settings/compression'),
       apiFetch<CompressionStats>('/api/compression/stats'),
-    ]).then(([nextConfig, nextStats]) => {
+      apiFetch<{ rows: CompressionHistoryRow[]; archives: CompressionArchiveRow[] }>('/api/compression/history?limit=8'),
+    ]).then(([nextConfig, nextStats, nextHistory]) => {
       if (cancelled) return
       setConfig(nextConfig)
       setStats(nextStats)
+      setHistory(nextHistory.rows)
+      setArchives(nextHistory.archives ?? [])
       setError('')
     }).catch(reason => {
       if (!cancelled) setError(reason instanceof Error ? reason.message : t('common.unknownError'))
@@ -500,12 +534,24 @@ function useCompressionSettings(open: boolean) {
     }
   }, [config, t])
 
-  return { config, stats, busy, setBusy, error, setError, patch, setEngineEnabled, save }
+  const reloadHistory = useCallback(async () => {
+    setBusy('refresh')
+    setError('')
+    try {
+      await refreshHistory()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('common.unknownError'))
+    } finally {
+      setBusy(null)
+    }
+  }, [refreshHistory, t])
+
+  return { config, stats, history, archives, busy, setBusy, error, setError, patch, setEngineEnabled, save, reloadHistory }
 }
 
 function CompressionSection({ state }: { state: CompressionState }) {
   const { t } = useI18n()
-  const { config, patch, setEngineEnabled } = state
+  const { config, history, archives, busy, patch, setEngineEnabled, reloadHistory } = state
   if (!config) return null
 
   const modes: Array<{ value: CompressionMode; label: string }> = [
@@ -562,6 +608,70 @@ function CompressionSection({ state }: { state: CompressionState }) {
           ))}
         </ul>
       </Row>
+      <Row
+        label={t('settings.compressionRecentTitle')}
+        hint={t('settings.compressionRecentHelp')}
+        control={(
+          <button
+            type="button"
+            onClick={() => void reloadHistory()}
+            disabled={busy !== null}
+            className="rounded-lg border px-2.5 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-50"
+          >
+            {busy === 'refresh' ? t('common.applying') : t('settings.compressionRefreshHistory')}
+          </button>
+        )}
+      >
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-muted-foreground">{t('settings.compressionRecentArchives')}</p>
+            {archives.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t('settings.compressionNoArchives')}</p>
+            ) : (
+              <ul className="divide-y rounded-lg border text-xs">
+                {archives.map(item => (
+                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <code className="truncate font-mono text-[11px]">{item.id}</code>
+                      <span className="text-muted-foreground">{t('settings.compressionLossyRecoverable')}</span>
+                    </div>
+                    <span className="text-muted-foreground">
+                      {item.original_chars.toLocaleString()} chars · {new Date(item.created_at_ms).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-muted-foreground">{t('settings.compressionRecentRequests')}</p>
+            {history.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t('settings.compressionNoHistory')}</p>
+            ) : (
+              <ul className="divide-y rounded-lg border text-xs">
+                {history.map(row => (
+                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono">{row.mode}</span>
+                      {row.archived_count > 0 && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                          {t('settings.compressionArchivedBadge', { count: row.archived_count })}
+                        </span>
+                      )}
+                      {row.discard_reasons && row.discard_reasons !== '{}' && (
+                        <span className="text-amber-600 dark:text-amber-400">{t('settings.compressionGateDropped')}</span>
+                      )}
+                    </div>
+                    <span className="text-muted-foreground">
+                      {row.original_chars.toLocaleString()} → {row.compressed_chars.toLocaleString()} · {new Date(row.created_at_ms).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </Row>
     </>
   )
 }
@@ -588,6 +698,17 @@ function AdvancedSection({ state }: { state: CompressionState }) {
             placeholder="32000"
             aria-label={t('settings.compressionAutoTrigger')}
             className="h-9 w-32 rounded-lg border border-input bg-transparent px-3 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          />
+        )}
+      />
+      <Row
+        label={t('settings.compressionLiveZoneOnly')}
+        hint={t('settings.compressionLiveZoneOnlyHelp')}
+        control={(
+          <Switch
+            aria-label={t('settings.compressionLiveZoneOnly')}
+            checked={config.liveZoneOnly ?? true}
+            onCheckedChange={liveZoneOnly => patch({ liveZoneOnly })}
           />
         )}
       />

@@ -91,6 +91,22 @@ describe('compression routes and chat integration', () => {
     expect(stats.body.requests).toBe(0);
   });
 
+  it('returns per-request history alongside recent original-text archives', async () => {
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO compression_archive (id, content_hash, session_key, original_chars, original_text, created_at_ms, expires_at_ms)
+      VALUES ('ccr:abc123', 'abc123', 'sess-1', 6000, ?, ?, ?)
+    `).run('x'.repeat(6000), Date.now(), Date.now() + 60_000);
+    db.prepare(`
+      INSERT INTO compression_request_stats (session_key, mode, original_chars, compressed_chars, archived_count, archived_chars, duration_ms, created_at_ms)
+      VALUES ('sess-1', 'standard', 6200, 200, 1, 6000, 5, ?)
+    `).run(Date.now());
+    const res = await request('GET', '/api/compression/history?limit=5');
+    expect(res.status).toBe(200);
+    expect(res.body.archives[0]).toMatchObject({ id: 'ccr:abc123', original_chars: 6000, session_key: 'sess-1' });
+    expect(res.body.rows[0]).toMatchObject({ mode: 'standard', archived_count: 1, session_key: 'sess-1' });
+  });
+
   it('compresses all three chat surfaces before provider dispatch and reports the response header', async () => {
     const added = await request('POST', '/api/keys', {
       platform: 'groq',

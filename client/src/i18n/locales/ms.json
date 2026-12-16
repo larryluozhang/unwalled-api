@@ -192,7 +192,19 @@
     "streamModeHeading": "Upstream streaming (platform default)",
     "streamModeHint": "Some relays answer stream:true with a 200 and no content chunks. \"Ask whole\" requests the reply in one piece and replays it to streaming clients, so agents that only stream still work. Only for AgentRouter.",
     "streamModeAsk": "Stream (default)",
-    "streamModeWhole": "Ask whole, then replay"
+    "streamModeWhole": "Ask whole, then replay",
+    "compressionLiveZoneOnly": "Compress latest increment only (Live-zone)",
+    "compressionLiveZoneOnlyHelp": "Lossy engines only rewrite the latest user message and subsequent tool outputs, keeping earlier turns byte-identical so upstream prompt-cache prefixes stay intact. Recommended on.",
+    "compressionRecentTitle": "Recent archives & history",
+    "compressionRecentHelp": "Shows original-text archives stored in local SQLite (last 24 hours, recoverable via the compression_retrieve MCP tool) and the latest per-request compression runs.",
+    "compressionRefreshHistory": "Refresh",
+    "compressionRecentArchives": "Original archives (24h TTL)",
+    "compressionNoArchives": "No archives yet. Entries appear here when a lossy engine removes 500+ chars from an output up to 256 KB.",
+    "compressionRecentRequests": "Recent compression requests",
+    "compressionNoHistory": "No compression requests recorded yet.",
+    "compressionArchivedBadge": "{count} archived",
+    "compressionGateDropped": "Gate discarded an engine",
+    "compressionLossyRecoverable": "Recoverable"
   },
   "models": {
     "title": "Model",

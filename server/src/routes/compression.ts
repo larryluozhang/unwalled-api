@@ -39,7 +39,13 @@ compressionRouter.get('/history', (req: Request, res: Response) => {
      ORDER BY id DESC
      LIMIT ?
   `).all(limit) as unknown[];
-  res.json({ count: rows.length, limit, rows });
+  const archives = getDb().prepare(`
+    SELECT id, original_chars, session_key, created_at_ms, expires_at_ms
+      FROM compression_archive
+     ORDER BY created_at_ms DESC
+     LIMIT ?
+  `).all(limit) as unknown[];
+  res.json({ count: rows.length, limit, rows, archives });
 });
 
 function previewMessages(body: unknown): ChatMessage[] | null {
