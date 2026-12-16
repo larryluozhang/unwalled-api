@@ -46,6 +46,7 @@ import {
   isProviderLevelError,
   isContextTooLargeError,
   isTimeoutErrorText,
+  formatErrorWithCause,
 } from './error-classify.js';
 import { sanitizeProviderErrorMessage, summarizeAttemptError } from './error-redaction.js';
 import { checkKeyHealth, markKeyHealthyFromRequest } from '../services/health.js';
@@ -1189,7 +1190,7 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
         outcome,
         startOffsetMs: attemptStartedAt - startedAt,
         durationMs: Date.now() - attemptStartedAt,
-        errorSummary: err != null ? summarizeAttemptError(err?.message) : null,
+        errorSummary: err != null ? summarizeAttemptError(formatErrorWithCause(err)) : null,
       });
     };
 

@@ -212,6 +212,67 @@ export function isTransportError(err: any): boolean {
   return false;
 }
 
+// ── Cause-chain diagnostics for logging ──────────────────────────────────────
+// The per-attempt/stream logs and the requests.error / request_attempts
+// error_summary columns record only the TOP-LEVEL message, which for a Node 20
+// undici failure is the generic wrapper `fetch failed` / `TypeError: terminated`
+// (stream interrupted at ~60s). The diagnostic an operator actually needs —
+// ECONNRESET vs ETIMEDOUT vs "other side closed" vs UND_ERR_BODY_TIMEOUT —
+// lives one or two links down in `error.cause`. These helpers pull that bounded
+// chain into one short `(cause=…)` suffix, reading ONLY `code`/`message`;
+// headers, Authorization/API keys and request bodies are never touched. They
+// are deliberately redaction-free so this pure module stays import-free — the
+// callers already run the composed string through sanitizeProviderErrorMessage
+// / summarizeAttemptError.
+const CAUSE_SUMMARY_MAX_DEPTH = 2; // err.cause and err.cause.cause
+const CAUSE_SUMMARY_MAX_LENGTH = 160;
+
+function causeLinkLabel(link: { code: string; message: string }): string | null {
+  const text = link.message.trim();
+  if (link.code && text) {
+    // undici's socket errors already spell the code in the message
+    // ("read ECONNRESET") — don't repeat it.
+    return text.toLowerCase().includes(link.code.toLowerCase()) ? text : `${link.code}: ${text}`;
+  }
+  if (link.code) return link.code;
+  if (text) return text;
+  return null;
+}
+
+/** A short diagnostic for the error's underlying `cause` chain (e.g.
+ * `ECONNRESET: read ECONNRESET`, or `UND_ERR_BODY_TIMEOUT`), or null when the
+ * error carries no meaningful cause. Bounded to the cause and one nested level
+ * (cause.cause), cycle-safe, and never more than CAUSE_SUMMARY_MAX_LENGTH. */
+export function describeErrorCause(err: unknown): string | null {
+  if (err == null) return null;
+  const links = errorChainLinks(err); // links[0] === the error itself
+  const parts: string[] = [];
+  let prev = '';
+  for (const link of links.slice(1, 1 + CAUSE_SUMMARY_MAX_DEPTH)) {
+    const label = causeLinkLabel(link);
+    if (!label || label === prev) continue; // skip empty and redundant links
+    parts.push(label);
+    prev = label;
+  }
+  if (parts.length === 0) return null;
+  const joined = parts.join(' ← ');
+  return joined.length > CAUSE_SUMMARY_MAX_LENGTH
+    ? `${joined.slice(0, CAUSE_SUMMARY_MAX_LENGTH - 3).trimEnd()}...`
+    : joined;
+}
+
+/** The error's top-level message with a ` (cause=…)` suffix when
+ * describeErrorCause finds something beneath it that the message doesn't
+ * already carry, else the message unchanged. Redaction is the caller's job. */
+export function formatErrorWithCause(err: unknown): string {
+  const message = String((err as { message?: unknown } | null)?.message ?? '');
+  if (err == null) return message;
+  const cause = describeErrorCause(err);
+  if (!cause) return message;
+  if (message.toLowerCase().includes(cause.toLowerCase())) return message; // nothing new
+  return `${message} (cause=${cause})`;
+}
+
 // A genuine provider QUOTA signal: a structured 429 or rate-limit/quota wording.
 // Distinct from the much broader isRetryableError: timeouts, 5xx, transport
 // failures and dead-turn classes are retryable but say nothing about quotas.

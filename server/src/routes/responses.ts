@@ -35,7 +35,7 @@ import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
-import { isClientAbortError, newClientAbortError, newHedgeAbortError, newInBandProviderError, } from '../lib/error-classify.js';
+import { isClientAbortError, newClientAbortError, newHedgeAbortError, newInBandProviderError, formatErrorWithCause, } from '../lib/error-classify.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
@@ -1234,7 +1234,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
           // JSON status.
           if (streamStarted || keepaliveFlushed) {
             stopKeepalive();
-            const safe = sanitizeProviderErrorMessage(streamErr.message);
+            const safe = sanitizeProviderErrorMessage(formatErrorWithCause(streamErr));
             traceRouteEvent('Responses', {
               event: 'fail',
               requestId: requestGroupId,
@@ -1367,7 +1367,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     },
     logFailure: (route, err, attempt) => {
       const latency = Date.now() - start;
-      const safeError = sanitizeProviderErrorMessage(err.message);
+      const safeError = sanitizeProviderErrorMessage(formatErrorWithCause(err));
       traceRouteEvent('Responses', {
         event: 'fail',
         requestId: requestGroupId,

@@ -20,7 +20,7 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
 import { isFusionModel, runFusion, fusionConfigSchema, FusionError, FUSION_MODEL_ID } from '../services/fusion.js';
-import { newInBandProviderError, isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
+import { newInBandProviderError, isRetryableError, isPaymentRequiredError, isModelNotFoundError, isModelAccessForbiddenError, isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput, formatErrorWithCause } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
 import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
@@ -1419,7 +1419,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
           // error log row (the socket is gone; nothing to render).
           if (isClientAbortError(streamErr)) throw streamErr;
           if (headerSent) {
-            console.error(`[Proxy] Mid-stream legacy completion error from ${route.displayName}:`, streamErr.message);
+            console.error(`[Proxy] Mid-stream legacy completion error from ${route.displayName}:`, formatErrorWithCause(streamErr));
             const payload = { error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } };
             try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* socket gone */ }
             try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
@@ -1430,9 +1430,9 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
               platform: route.platform,
               model: route.modelId,
               latencyMs: Date.now() - start,
-              error: sanitizeProviderErrorMessage(streamErr.message),
+              error: sanitizeProviderErrorMessage(formatErrorWithCause(streamErr)),
             });
-            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, totalOutputTokens, Date.now() - start, sanitizeProviderErrorMessage(streamErr.message), ttfbMs, pinnedModelId, null, 'http');
+            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, totalOutputTokens, Date.now() - start, sanitizeProviderErrorMessage(formatErrorWithCause(streamErr)), ttfbMs, pinnedModelId, null, 'http');
             return 'committed';
           }
           throw streamErr;
@@ -1508,7 +1508,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
     },
     logFailure: (route, err, attempt) => {
       const latency = Date.now() - start;
-      const safeError = sanitizeProviderErrorMessage(err.message);
+      const safeError = sanitizeProviderErrorMessage(formatErrorWithCause(err));
       traceRouteEvent('Proxy', {
         event: 'fail',
         requestId: requestGroupId,
@@ -2769,7 +2769,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           if (headerSent) {
             // Mid-stream error after real payload reached the client — finish
             // the SSE response honestly instead of leaving the client hanging.
-            console.error(`[Proxy] Mid-stream error from ${route.displayName}:`, streamErr.message);
+            console.error(`[Proxy] Mid-stream error from ${route.displayName}:`, formatErrorWithCause(streamErr));
             const payload = { error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } };
             try { res.write(`data: ${JSON.stringify(payload)}\n\n`); } catch { /* socket gone */ }
             try { res.write('data: [DONE]\n\n'); res.end(); } catch { /* socket gone */ }
@@ -2780,9 +2780,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
               platform: route.platform,
               model: route.modelId,
               latencyMs: Date.now() - start,
-              error: sanitizeProviderErrorMessage(streamErr.message),
+              error: sanitizeProviderErrorMessage(formatErrorWithCause(streamErr)),
             });
-            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, totalOutputTokens, Date.now() - start, sanitizeProviderErrorMessage(streamErr.message), ttfbMs, pinnedModelId, null, 'http');
+            logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, totalOutputTokens, Date.now() - start, sanitizeProviderErrorMessage(formatErrorWithCause(streamErr)), ttfbMs, pinnedModelId, null, 'http');
             return 'committed';
           }
           // Headers never sent — bubble to the shared loop, which cooldowns this
@@ -3019,7 +3019,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     },
     logFailure: (route, err, attempt) => {
       const latency = Date.now() - start;
-      const safeError = sanitizeProviderErrorMessage(err.message);
+      const safeError = sanitizeProviderErrorMessage(formatErrorWithCause(err));
       traceRouteEvent('Proxy', {
         event: 'fail',
         requestId: requestGroupId,
