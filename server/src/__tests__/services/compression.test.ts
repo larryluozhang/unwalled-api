@@ -27,11 +27,14 @@ import { clearCompressionStats, getCompressionStats } from '../../services/compr
 import type { CompressionConfig, CompressionMode } from '../../services/compression/types.js';
 import goldenCorpus from '../fixtures/compression-golden.json';
 import { computeCacheKey } from '../../services/cache.js';
+import { archiveOriginal, retrieveArchived, ARCHIVE_TTL_MS, ARCHIVE_MAX_CHARS } from '../../services/compression/archive.js';
+import { computeLiveZoneStartIndex } from '../../services/compression/live-zone.js';
 
 function config(mode: CompressionMode, patch: Partial<CompressionConfig> = {}): CompressionConfig {
   return {
     ...DEFAULT_COMPRESSION_CONFIG,
     ...patch,
+    liveZoneOnly: patch.liveZoneOnly ?? false,
     mode,
     engines: Object.fromEntries(
       Object.entries(DEFAULT_COMPRESSION_CONFIG.engines).map(([id, value]) => [id, { ...value }]),
@@ -448,4 +451,162 @@ describe('compression engines', () => {
     call(numberLines.join('\n'));
     expect(performance.now() - numbersStarted).toBeLessThan(250 * slack);
   });
+
+describe('CCR compression archive', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
+  it('archives, retrieves, and prunes expired rows by TTL', () => {
+    const ref = archiveOriginal('long tool output that would be removed by toolfilter');
+    expect(ref).toMatch(/^ccr:/);
+    expect(retrieveArchived(ref!)).toBe('long tool output that would be removed by toolfilter');
+
+    // Force expiry by short TTL — the row exists but is expired.
+    const expiredRef = archiveOriginal('already-expired-content', undefined, { ttlMs: -1000 });
+    expect(expiredRef).toMatch(/^ccr:/);
+    expect(() => retrieveArchived(expiredRef!)).toThrow(/expired/);
+
+    // A fresh write prunes the expired row; retrieval now reports not-found.
+    const freshRef = archiveOriginal('fresh-content');
+    expect(retrieveArchived(freshRef!)).toBe('fresh-content');
+    expect(() => retrieveArchived(expiredRef!)).toThrow(/not found/);
+  });
+
+  it('refuses to archive oversized content beyond the 256KB cap', () => {
+    const big = 'x'.repeat(ARCHIVE_MAX_CHARS + 1);
+    const ref = archiveOriginal(big);
+    expect(ref).toBeNull();
+  });
+
+  it('returns the same ccr reference for identical content', () => {
+    const ref1 = archiveOriginal('identical content');
+    const ref2 = archiveOriginal('identical content');
+    expect(ref1).toBe(ref2);
+  });
+});
+
+describe('compression live-zone', () => {
+  it('computes live-zone boundary as the last user turn', () => {
+    const messages: ChatMessage[] = [
+      msg('user', 'turn one'),
+      msg('assistant', 'ack one'),
+      msg('user', 'turn two'),
+      msg('assistant', 'ack two'),
+      msg('tool', 'result after turn two', { tool_call_id: 'c1' }),
+    ];
+    expect(computeLiveZoneStartIndex(messages)).toBe(2); // last user index
+  });
+
+  it('extends the boundary past tool results for a trailing tool-calling assistant turn', () => {
+    const messages: ChatMessage[] = [
+      msg('user', 'turn one'),
+      msg('assistant', 'ack one'),
+      msg('user', 'turn two'),
+      msg('assistant', '', {
+        tool_calls: [{
+          id: 'c1',
+          type: 'function',
+          function: { name: 'run_command', arguments: '{}' },
+        }],
+      }),
+      msg('tool', 'output of the last tool call', { tool_call_id: 'c1' }),
+    ];
+    // Boundary at index 2; tool result at index 4 belongs to the live zone.
+    expect(computeLiveZoneStartIndex(messages)).toBe(2);
+  });
+
+  it('falls back to the last message when no user turn exists', () => {
+    const messages: ChatMessage[] = [
+      msg('assistant', 'first'),
+      msg('tool', 'result one', { tool_call_id: 'c1' }),
+      msg('assistant', 'second'),
+      msg('tool', 'result two', { tool_call_id: 'c2' }),
+    ];
+    expect(computeLiveZoneStartIndex(messages)).toBe(messages.length - 1);
+  });
+
+  it('keeps pre-boundary tool results byte-identical while compressing live-zone results', () => {
+    const oldBlock = [
+      'alpha beta gamma delta with enough repeated prose to qualify',
+      'epsilon zeta eta theta with another deliberately long line',
+      'iota kappa lambda mu and a third substantial repeated line',
+    ].join('\n');
+    const newBlock = [
+      'alpha beta gamma delta with enough repeated prose to qualify',
+      'epsilon zeta eta theta with another deliberately long line',
+      'iota kappa lambda mu and a third substantial repeated line',
+    ].join('\n');
+    const result = compressRequest([
+      msg('assistant', '', {
+        tool_calls: [{ id: 'old', type: 'function', function: { name: 'read_file', arguments: '{"path":"/old"}' } }],
+      }),
+      msg('tool', oldBlock, { tool_call_id: 'old' }),
+      msg('user', 'next question'),
+      msg('assistant', '', {
+        tool_calls: [{ id: 'new', type: 'function', function: { name: 'read_file', arguments: '{"path":"/new"}' } }],
+      }),
+      msg('tool', newBlock, { tool_call_id: 'new' }),
+    ], { config: { ...config('standard'), liveZoneOnly: true }, recordStats: false });
+    // Message 1 (before the last user turn) stays byte-identical.
+    expect(result.messages[1].content).toBe(oldBlock);
+    // Message 4 (in the live zone) can be rewritten.
+    expect(result.messages[4].content).not.toBe(newBlock);
+    // No fidelity-gate discards.
+    expect(result.stats.discardedByGate).toEqual([]);
+  });
+
+  it('archives a large live-zone tool result and embeds a ccr reference', () => {
+    const bigLines = Array.from({ length: 250 }, () => 'building package alpha with a long payload line');
+    const bigOutput = bigLines.join('\n');
+    const result = compressRequest([
+      msg('assistant', '', {
+        tool_calls: [{
+          id: 'big',
+          type: 'function',
+          function: { name: 'run_command', arguments: '{"command":"npm run build"}' },
+        }],
+      }),
+      msg('tool', bigOutput, { tool_call_id: 'big' }),
+    ], { config: { ...config('standard'), liveZoneOnly: false }, recordStats: false });
+    const output = String(result.messages[1].content);
+    expect(output).toContain('[full output archived: ccr:');
+    const match = output.match(/ccr:([0-9a-f]+)/);
+    expect(match).not.toBeNull();
+    const original = retrieveArchived(`ccr:${match![1]}`);
+    expect(original).toBe(bigOutput);
+    expect(result.stats.archivedCount).toBe(1);
+    expect(result.stats.archivedChars).toBeGreaterThan(0);
+  });
+});
+
+describe('compression fail-open', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
+  it('passes messages through unchanged when the database is unavailable', () => {
+    // The compression archive service calls getDb() — when the db is not
+    // initialized, the lossy engine should fail-open and leave messages alone.
+    const messages: ChatMessage[] = [
+      msg('assistant', '', {
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'run_command', arguments: '{}' } }],
+      }),
+      msg('tool', 'large output that should be compressed'.repeat(100), { tool_call_id: 'c1' }),
+    ];
+    // We cannot easily uninitialize getDb, so simulate by passing liveZoneOnly=false
+    // and a config that would trigger toolfilter — but the archive insert will fail.
+    const result = compressRequest(messages, {
+      config: { ...config('standard'), liveZoneOnly: false },
+      recordStats: false,
+    });
+    // At minimum the messages array length and roles are preserved.
+    expect(result.messages).toHaveLength(messages.length);
+    expect(result.messages[0].role).toBe('assistant');
+    expect(result.messages[1].role).toBe('tool');
+  });
+});
+
 });

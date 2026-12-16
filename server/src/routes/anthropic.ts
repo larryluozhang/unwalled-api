@@ -521,6 +521,10 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     // carries a breakpoint, conservatively cap the translated prefix at
     // lossless rather than risk invalidating upstream prompt-cache semantics.
     cacheControlPrefixLength: messageHasCacheControl ? messages.length : (systemHasCacheControl ? 1 : 0),
+    requestId: typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined,
+    sessionKey: typeof req.headers['x-session-id'] === 'string'
+      ? req.headers['x-session-id']
+      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   messages = compressionResult.messages;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));

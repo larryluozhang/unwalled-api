@@ -79,6 +79,32 @@ X-FreeLLM-Compress: standard; saved~=1840
 
 内置路径是确定性、同步、轻依赖、提供方中立的。它不调用另一个模型、不使用学习式词元剪枝模型、不重写图片、不发布不透明的提供方专属压缩块。那些方法在兼容的上游提供方或智能体运行时拥有上下文状态时可能有用，但跨提供方静默翻译它们会削弱本路由器的 fail-open 和保真度保证。
 
+## CCR 存档与恢复
+
+当有损引擎（`toolfilter`、`read-lifecycle`）从工具输出中删除至少 **500 个字符** 时，
+引擎将原文存入本地 SQLite `compression_archive` 表（24 小时 TTL，256KB 上限），
+并在压缩结果末尾附加短引用：
+
+```text
+[full output archived: ccr:<hash>]
+```
+
+配置了网关 `/mcp` 面的客户端可调用 `compression_retrieve` MCP 工具，
+传入 `ccr:<hash>` 引用即可恢复完整原文。引用随存档行一起过期，过期后返回明确错误。
+存档仅在本地（SQLite），不随请求发送给上游 Provider。
+
+## Live-zone 增量压缩
+
+`liveZoneOnly`（默认 `true`）保持历史轮次字节级不变，使多轮请求保留上游 Provider
+的 prompt-cache 前缀。启用时有损引擎只重写 live-zone 边界处及之后的消息：
+
+- 最后一条 `user` 消息（及其之后的所有消息），或
+- 没有 user 轮次时，使用最后一条消息。
+
+回答最后一条 user 消息的 assistant `tool_calls` 轮次所对应的工具结果自动属于 live zone。
+现有 `prefixFreeze` 和 `cacheControlPrefixLength` 保护与 `liveZoneOnly` 叠加生效——
+消息必须通过所有三项检查才可被重写。
+
 ## 设置、预览与统计 API
 
 认证的管理端可用：

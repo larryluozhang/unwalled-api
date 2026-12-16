@@ -6,6 +6,7 @@ import { COMPRESSION_MODES, type CompressionMode } from '../services/compression
 import { compressRequest } from '../services/compression/pipeline.js';
 import { getCompressionConfig } from '../services/compression/config.js';
 import { getCompressionStats } from '../services/compression/stats.js';
+import { getDb } from '../db/index.js';
 
 export const compressionRouter = Router();
 
@@ -27,6 +28,18 @@ const previewMessageSchema = z.object({
 
 compressionRouter.get('/stats', (_req: Request, res: Response) => {
   res.json({ config: getCompressionConfig(), ...getCompressionStats() });
+});
+
+compressionRouter.get('/history', (req: Request, res: Response) => {
+  const limit = Number(req.query.limit) > 0 ? Math.min(Math.floor(Number(req.query.limit)), 500) : 50;
+  const rows = getDb().prepare(`
+    SELECT id, request_id, session_key, mode, original_chars, compressed_chars,
+           archived_count, archived_chars, duration_ms, discard_reasons, created_at_ms
+      FROM compression_request_stats
+     ORDER BY id DESC
+     LIMIT ?
+  `).all(limit) as unknown[];
+  res.json({ count: rows.length, limit, rows });
 });
 
 function previewMessages(body: unknown): ChatMessage[] | null {

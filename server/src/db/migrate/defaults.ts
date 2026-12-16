@@ -44,6 +44,8 @@ import * as modelUpstreamApi from '../migrations/20261209_000001_model_upstream_
 import * as modelStreamMode from '../migrations/20261211_000001_model_stream_mode.js';
 import * as keyStreamMode from '../migrations/20261214_000001_key_stream_mode.js';
 import * as keyAuthBackoff from '../migrations/20261215_000001_key_auth_backoff.js';
+import * as compressionArchive from '../migrations/20261216_000001_compression_archive.js';
+import * as compressionRequestStats from '../migrations/20261216_000002_compression_request_stats.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -100,6 +102,8 @@ export const MODEL_UPSTREAM_API_FILENAME = '20261209_000001_model_upstream_api.t
 export const MODEL_STREAM_MODE_FILENAME = '20261211_000001_model_stream_mode.ts';
 export const KEY_STREAM_MODE_FILENAME = '20261214_000001_key_stream_mode.ts';
 export const KEY_AUTH_BACKOFF_FILENAME = '20261215_000001_key_auth_backoff.ts';
+export const COMPRESSION_ARCHIVE_FILENAME = '20261216_000001_compression_archive.ts';
+export const COMPRESSION_REQUEST_STATS_FILENAME = '20261216_000002_compression_request_stats.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -147,4 +151,6 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: MODEL_STREAM_MODE_FILENAME, module: modelStreamMode },
   { filename: KEY_STREAM_MODE_FILENAME, module: keyStreamMode },
   { filename: KEY_AUTH_BACKOFF_FILENAME, module: keyAuthBackoff },
+  { filename: COMPRESSION_ARCHIVE_FILENAME, module: compressionArchive },
+  { filename: COMPRESSION_REQUEST_STATS_FILENAME, module: compressionRequestStats },
 ];

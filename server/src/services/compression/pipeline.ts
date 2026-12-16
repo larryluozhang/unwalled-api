@@ -16,6 +16,8 @@ import {
 } from './helpers.js';
 import { getRegisteredEngines } from './registry.js';
 import { recordCompressionStats } from './stats.js';
+import { getDb } from '../../db/index.js';
+import { computeLiveZoneStartIndex } from './live-zone.js';
 import type {
   CompressRequestOptions,
   CompressionMode,
@@ -87,7 +89,45 @@ function emptyStats(chars: number, started: number): CompressionRequestStats {
     discardedByGate: [],
     durationMs: performance.now() - started,
     stages: [],
+    archivedCount: 0,
+    archivedChars: 0,
   };
+}
+
+function persistRequestStats(
+  requestId: string | undefined,
+  sessionKey: string | undefined,
+  stats: CompressionRequestStats,
+  mode: CompressionMode,
+): void {
+  try {
+    const db = getDb();
+    const discardReasons = stats.stages
+      .filter(stage => stage.discarded && stage.discarded !== 'unchanged' && stage.discarded !== 'disabled')
+      .reduce<Record<string, string>>((acc, stage) => {
+        acc[stage.engine] = stage.discarded!;
+        return acc;
+      }, {});
+    db.prepare(`
+      INSERT INTO compression_request_stats
+        (request_id, session_key, mode, original_chars, compressed_chars,
+         archived_count, archived_chars, duration_ms, discard_reasons, created_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      requestId ?? null,
+      sessionKey ?? null,
+      mode,
+      stats.originalChars,
+      stats.compressedChars,
+      stats.archivedCount ?? 0,
+      stats.archivedChars ?? 0,
+      Math.round(stats.durationMs),
+      JSON.stringify(discardReasons),
+      Date.now(),
+    );
+  } catch {
+    // Stats persistence must never break the request path.
+  }
 }
 
 export function compressRequest(
@@ -109,6 +149,7 @@ export function compressRequest(
   if (mode === 'off') {
     const stats = emptyStats(originalChars, started);
     if (options.recordStats !== false) recordCompressionStats(mode, stats);
+    persistRequestStats(options.requestId, options.sessionKey, stats, mode);
     return {
       messages,
       mode,
@@ -121,6 +162,12 @@ export function compressRequest(
   const cacheFrozen = new Set<number>();
   const cachePrefixLength = Math.max(0, Math.min(messages.length, options.cacheControlPrefixLength ?? 0));
   for (let index = 0; index < cachePrefixLength; index += 1) cacheFrozen.add(index);
+
+  // Live-zone boundary: lossy engines only rewrite at/after this index when
+  // liveZoneOnly is enabled. An explicit override in options wins; otherwise
+  // compute the default from the message stream.
+  const liveZoneStartIndex = options.liveZoneStartIndex
+    ?? (config.liveZoneOnly ? computeLiveZoneStartIndex(messages) : undefined);
 
   const targetTokens = options.targetTokens
     ?? config.targetTokens
@@ -171,6 +218,9 @@ export function compressRequest(
           targetTokens,
           frozenMessageIndexes,
           toolCallOrigins: buildToolCallOrigins(current),
+          ...(liveZoneStartIndex !== undefined && !engine.lossless
+            ? { liveZoneStartIndex }
+            : {}),
         },
       });
       const outputChars = messageChars(result.messages);
@@ -239,6 +289,18 @@ export function compressRequest(
   }
 
   const compressedChars = messageChars(current);
+  // Count archive references embedded by lossy engines. Engines return
+  // `details.archivedRefs` (array of ccr:<hash>) and `details.archivedChars`.
+  const archivedRefs: string[] = [];
+  let archivedChars = 0;
+  for (const stage of stages) {
+    if (!stage.details) continue;
+    const refs = (stage.details as Record<string, unknown>).archivedRefs;
+    if (Array.isArray(refs)) archivedRefs.push(...refs.map(String));
+    const chars = (stage.details as Record<string, unknown>).archivedChars;
+    if (typeof chars === 'number') archivedChars += chars;
+  }
+
   const stats: CompressionRequestStats = {
     originalChars,
     compressedChars,
@@ -249,8 +311,11 @@ export function compressRequest(
     discardedByGate,
     durationMs: performance.now() - started,
     stages,
+    archivedCount: archivedRefs.length,
+    archivedChars,
   };
   if (options.recordStats !== false) recordCompressionStats(mode, stats);
+  persistRequestStats(options.requestId, options.sessionKey, stats, mode);
   return {
     messages: current,
     mode,
@@ -260,7 +325,8 @@ export function compressRequest(
 }
 
 export function formatCompressionHeader(result: CompressionResult): string {
-  return `${result.mode}; saved~=${result.stats.estSavedTokens}`;
+  const archived = result.stats.archivedCount ? `; archived=${result.stats.archivedCount}` : '';
+  return `${result.mode}; saved~=${result.stats.estSavedTokens}${archived}`;
 }
 
 export function _clearPrefixFreezeForTesting(): void {

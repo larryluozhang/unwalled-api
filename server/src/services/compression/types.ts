@@ -17,6 +17,11 @@ export interface CompressionConfig {
   targetTokens?: number;
   trustProjectFilters: boolean;
   prefixFreeze: boolean;
+  /** When true (default), lossy engines only rewrite messages at or after the
+   * live zone boundary — the last user message and everything after it — so
+   * historical turns stay byte-identical across multi-turn requests and the
+   * upstream prompt-cache prefix is preserved. */
+  liveZoneOnly: boolean;
 }
 
 export interface ToolCallOrigin {
@@ -32,6 +37,11 @@ export interface EngineContext {
   targetTokens?: number;
   frozenMessageIndexes: ReadonlySet<number>;
   toolCallOrigins: ReadonlyMap<string, ToolCallOrigin>;
+  /** First message index the lossy engines may rewrite. Indexes before this
+   * are part of the stable multi-turn prefix and must stay byte-identical to
+   * preserve upstream prompt-cache prefixes. Computed by the pipeline when
+   * liveZoneOnly is enabled; undefined means "no live-zone restriction". */
+  liveZoneStartIndex?: number;
 }
 
 export interface EngineInput {
@@ -81,6 +91,10 @@ export interface CompressionRequestStats {
   discardedByGate: string[];
   durationMs: number;
   stages: CompressionStageStats[];
+  /** Number of tool outputs archived via ccr during this pass. */
+  archivedCount?: number;
+  /** Total characters of archived tool output during this pass. */
+  archivedChars?: number;
 }
 
 export interface CompressionResult {
@@ -98,4 +112,13 @@ export interface CompressRequestOptions {
   targetTokens?: number;
   cacheControlPrefixLength?: number;
   recordStats?: boolean;
+  /** First message index the lossy engines may rewrite. When omitted and
+   * config.liveZoneOnly is true, the pipeline computes it as the index of the
+   * last user message (with any trailing tool results for a tool-calling
+   * assistant turn). */
+  liveZoneStartIndex?: number;
+  /** Session key to tag compression_archive rows for TTL isolation. */
+  sessionKey?: string;
+  /** The request id from the incoming HTTP request, for stats persistence. */
+  requestId?: string;
 }

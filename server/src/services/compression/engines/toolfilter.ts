@@ -4,6 +4,7 @@ import { hasProtectedSpan } from '../preservation.js';
 import { textContent, withTextContent } from '../helpers.js';
 import { BUILTIN_FILTERS, type ToolFilterRule } from './filter-definitions.js';
 import { loadCustomFilters } from './custom-filters.js';
+import { archiveOriginal, ARCHIVE_THRESHOLD_CHARS } from '../archive.js';
 import type { CompressionEngine, ToolCallOrigin } from '../types.js';
 
 // eslint-disable-next-line no-control-regex -- matching ANSI escapes is the point.
@@ -179,18 +180,40 @@ const toolFilterEngine: CompressionEngine = {
       ...BUILTIN_FILTERS,
     ].filter(rule => !disabled.has(rule.id));
     const filtersApplied: Record<string, number> = {};
+    const archivedRefs: string[] = [];
+    let archivedChars = 0;
     const output = messages.map((message, index) => {
       const content = textContent(message);
       if (message.role !== 'tool' || content == null || context.frozenMessageIndexes.has(index)) return message;
+      // Live-zone: when liveZoneOnly is on and this message is before the
+      // boundary, keep it byte-identical to preserve the cache prefix.
+      if (context.liveZoneStartIndex !== undefined && index < context.liveZoneStartIndex) return message;
       const origin = message.tool_call_id ? context.toolCallOrigins.get(message.tool_call_id) : undefined;
       const rule = rules.find(candidate => matches(candidate, content, origin));
       if (!rule) return message;
       const next = applyRule(content, rule, intensity, maxLines, maxChars);
       if (next.length >= content.length) return message;
       filtersApplied[rule.id] = (filtersApplied[rule.id] ?? 0) + 1;
+      // CCR: before replacing the original, archive it when enough was removed
+      // so a client can retrieve the full output through compression_retrieve.
+      const removedChars = content.length - next.length;
+      if (removedChars >= ARCHIVE_THRESHOLD_CHARS) {
+        const ref = archiveOriginal(content);
+        if (ref) {
+          archivedRefs.push(ref);
+          archivedChars += content.length;
+          return withTextContent(message, `${next}\n[full output archived: ${ref}]\n`);
+        }
+      }
       return withTextContent(message, next);
     });
-    return { messages: output, details: { filtersApplied } };
+    return {
+      messages: output,
+      details: {
+        filtersApplied,
+        ...(archivedRefs.length > 0 ? { archivedRefs, archivedChars } : {}),
+      },
+    };
   },
 };
 

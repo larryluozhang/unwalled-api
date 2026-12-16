@@ -8,6 +8,7 @@ import { getRoutingScores, getRoutingStrategy, setRoutingStrategy } from '../ser
 import type { RoutingStrategy } from '../services/scoring.js';
 import { getCacheStats } from '../services/cache.js';
 import { getCompressionStats } from '../services/compression/stats.js';
+import { retrieveArchived } from '../services/compression/archive.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // MCP server for the gateway (POST /mcp) — Model Context Protocol over
@@ -243,6 +244,23 @@ const TOOLS: Record<string, McpTool> = {
     description: 'Prompt-compression statistics: requests compressed, estimated tokens saved, fidelity-gate discards, and per-engine savings.',
     inputSchema: { type: 'object', properties: {} },
     run: () => getCompressionStats(),
+  },
+  compression_retrieve: {
+    description: 'Retrieve the full original text of a tool result that was compressed away and archived. Pass the `ccr:<hash>` reference that appears at the end of a compressed tool output. Returns the archived original, or an error if the entry is expired or missing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hash: { type: 'string', description: 'The ccr:<hash> reference from a compressed tool output' },
+      },
+      required: ['hash'],
+    },
+    run: (args: Record<string, unknown>) => {
+      const hash = typeof args.hash === 'string' ? args.hash.trim() : '';
+      if (!hash) {
+        throw new Error('compression_retrieve requires a `hash` argument');
+      }
+      return { hash, original: retrieveArchived(hash) };
+    },
   },
 };
 

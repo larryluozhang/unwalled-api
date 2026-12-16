@@ -133,6 +133,8 @@ describe('migration round trip', () => {
         '20261211_000001_model_stream_mode.ts',
         '20261214_000001_key_stream_mode.ts',
         '20261215_000001_key_auth_backoff.ts',
+        '20261216_000001_compression_archive.ts',
+        '20261216_000002_compression_request_stats.ts',
       ]);
     } finally {
       db.close();
