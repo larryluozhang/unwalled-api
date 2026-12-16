@@ -2,7 +2,7 @@
 
 # 上下文压缩操作手册（CCR + Live-zone）
 
-> 适用版本：Unwalled API **1.3.20+**（当前线上 **1.3.21**，含 Dashboard Live-zone 开关与历史面板）  
+> 适用版本：Unwalled API **1.3.20+**（当前线上 **1.3.22**，含 Dashboard Live-zone 开关与历史面板）  
 > 最近更新：2026-12-16（北京时间）
 
 ## 1. 功能简介

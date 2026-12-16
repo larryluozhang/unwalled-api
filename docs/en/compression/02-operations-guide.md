@@ -2,7 +2,7 @@
 
 # Context Compression Operations Guide (CCR + Live-zone)
 
-> Applies to Unwalled API **1.3.20+** (currently **1.3.21**, including the Dashboard Live-zone toggle and history panel).  
+> Applies to Unwalled API **1.3.20+** (currently **1.3.22**, including the Dashboard Live-zone toggle and history panel).  
 > Last updated: 2026-12-16 (Asia/Shanghai).
 
 ## 1. Overview
