@@ -126,15 +126,15 @@ describe('upstream wire API (che.46)', () => {
   it('round-trips the platform default and reports it back', async () => {
     const before = await request(app, 'GET', '/api/settings/upstream-api');
     expect(before.status).toBe(200);
-    expect(before.body).toEqual({ agentrouter: 'responses' });
+    expect(before.body).toEqual({ agentrouter: 'responses', platforms: ['agentrouter'] });
 
     const put = await request(app, 'PUT', '/api/settings/upstream-api', { agentrouter: 'chat' });
     expect(put.status).toBe(200);
-    expect(put.body).toEqual({ agentrouter: 'chat' });
+    expect(put.body).toEqual({ agentrouter: 'chat', platforms: ['agentrouter'] });
     expect(resolveUpstreamApi('agentrouter', 'gpt-6.2-sol')).toBe('chat');
 
     const after = await request(app, 'GET', '/api/settings/upstream-api');
-    expect(after.body).toEqual({ agentrouter: 'chat' });
+    expect(after.body).toEqual({ agentrouter: 'chat', platforms: ['agentrouter'] });
   });
 
   it('rejects a wire the platform does not have', async () => {

@@ -79,3 +79,19 @@ export function pinnedUpstreamApiOf(platform: string, modelId: string): Upstream
 export function supportsPerModelUpstreamApi(platform: string): boolean {
   return PLATFORMS_WITH_PER_MODEL_WIRE.has(platform);
 }
+
+/** The platforms whose roster mixes more than one wire, as a plain array the
+ *  settings route can echo back to the dashboard without leaking the module
+ *  Set. Today only AgentRouter mixes /v1/responses and /v1/chat/completions;
+ *  every other platform fixes to the plain chat path. */
+export function multiProtocolPlatforms(): string[] {
+  return [...PLATFORMS_WITH_PER_MODEL_WIRE];
+}
+
+/** The settings key holding the platform-default wire for `platform`. Only
+ *  AgentRouter persists one today; a future multi-protocol platform would add
+ *  its own key here. */
+export function platformDefaultUpstreamApiSettingKey(platform: string): string {
+  if (platform === 'agentrouter') return AGENTROUTER_UPSTREAM_API_SETTING;
+  return `${platform}_upstream_api`;
+}

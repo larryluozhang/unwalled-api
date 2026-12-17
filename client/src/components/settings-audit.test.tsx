@@ -42,6 +42,7 @@ beforeEach(() => {
       }
       return json(current)
     }
+    if (url.endsWith('/api/keys')) return json([])
     if (url.endsWith('/api/settings/update-check')) return json({ enabled: false })
     if (url.endsWith('/api/settings/compression')) return json({})
     if (url.endsWith('/api/settings/version')) return json({ version: null })

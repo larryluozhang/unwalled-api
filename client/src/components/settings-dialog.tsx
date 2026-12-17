@@ -36,6 +36,7 @@ import { Tooltip } from '@/components/tooltip'
 import { SUPPORTED_LOCALES, type Locale, useI18n } from '@/i18n'
 import { type Theme, useTheme } from '@/theme-context'
 import { apiFetch } from '@/lib/api'
+import type { ApiKey } from '../../../shared/types'
 
 // Small info affordance used next to labels a first-time user can't be expected
 // to understand. It's a real <button> so it reaches the tooltip by keyboard
@@ -329,45 +330,80 @@ interface AuditSettings {
   paid_platforms: string[]
 }
 
-// Upstream wire per platform (che.46). Only AgentRouter's roster mixes
+// Upstream wire per platform (che.46). Only multi-protocol providers mix
 // /v1/responses and /v1/chat/completions; a model row can pin its own wire on
 // the model page, and this is the default for the rows that don't. Runtime
-// setting, so a roster change never needs a source edit or a redeploy.
-type PlatformUpstreamApi = { agentrouter: 'chat' | 'responses' }
+// setting, so a roster change never needs a source edit or a redeploy. Which
+// providers the picker shows comes from the server's `platforms` array
+// intersected with the operator's configured keys, so a provider nobody has a
+// key for (or that only serves one wire) never renders noise (che.55).
+type UpstreamApi = 'chat' | 'responses'
+type PlatformUpstreamApi = Record<string, UpstreamApi>
+interface UpstreamApiResponse {
+  platforms?: string[]
+  [platform: string]: UpstreamApi | string[] | undefined
+}
+const UPSTREAM_API_PLATFORM_LABELS: Record<string, string> = { agentrouter: 'AgentRouter' }
+
+// Read the stored default wire for `platform`, tolerating the union-shaped
+// index (the `platforms` array occupies the same index signature). A platform
+// listed by the server always has a value; the 'responses' fallback only
+// guards a malformed response.
+function platformDefaultWire(data: UpstreamApiResponse | undefined, platform: string): UpstreamApi {
+  const value = data?.[platform]
+  return value === 'chat' || value === 'responses' ? value : 'responses'
+}
 
 function UpstreamApiRows({ active }: { active: boolean }) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const { data, error } = useQuery<PlatformUpstreamApi>({
+  const { data, error } = useQuery<UpstreamApiResponse>({
     queryKey: ['upstream-api'],
     queryFn: () => apiFetch('/api/settings/upstream-api'),
     enabled: active,
   })
+  // Configured providers = platforms with at least one non-disabled key
+  // (che.55). Old servers respond without `platforms`, so fall back to the
+  // response's own keys rather than crash on a missing array.
+  const { data: keys = [] } = useQuery<ApiKey[]>({
+    queryKey: ['keys'],
+    queryFn: () => apiFetch('/api/keys'),
+    enabled: active,
+  })
   const save = useMutation({
     mutationFn: (patch: Partial<PlatformUpstreamApi>) =>
-      apiFetch<PlatformUpstreamApi>('/api/settings/upstream-api', { method: 'PUT', body: JSON.stringify(patch) }),
+      apiFetch<UpstreamApiResponse>('/api/settings/upstream-api', { method: 'PUT', body: JSON.stringify(patch) }),
     onSuccess: result => queryClient.setQueryData(['upstream-api'], result),
   })
+  const configured = useMemo(
+    () => new Set<string>(keys.filter(key => key.enabled !== false).map(key => key.platform)),
+    [keys],
+  )
+  const platforms = (data?.platforms ?? Object.keys(data ?? {})).filter(platform => configured.has(platform))
+  if (platforms.length === 0) return null
   return (
     <>
       <p className="mt-6 mb-1 flex items-center gap-1.5 text-sm font-medium">
         {t('settings.upstreamApiHeading')}
         <InfoHint text={t('settings.upstreamApiHint')} />
       </p>
-      <Row
-        label="AgentRouter"
-        control={
-          <OptionBar
-            ariaLabel="AgentRouter upstream endpoint"
-            value={data?.agentrouter ?? 'responses'}
-            onValueChange={agentrouter => save.mutate({ agentrouter })}
-            options={[
-              { value: 'responses', label: '/v1/responses' },
-              { value: 'chat', label: '/v1/chat/completions' },
-            ]}
-          />
-        }
-      />
+      {platforms.map(platform => (
+        <Row
+          key={platform}
+          label={UPSTREAM_API_PLATFORM_LABELS[platform] ?? platform}
+          control={
+            <OptionBar
+              ariaLabel={`${platform} upstream endpoint`}
+              value={platformDefaultWire(data, platform)}
+              onValueChange={value => save.mutate({ [platform]: value })}
+              options={[
+                { value: 'responses', label: '/v1/responses' },
+                { value: 'chat', label: '/v1/chat/completions' },
+              ]}
+            />
+          }
+        />
+      ))}
       {error != null && <p className="mt-4 text-xs text-destructive">{String(error)}</p>}
       {save.isError && <p className="mt-4 text-xs text-destructive">{t('common.error')}</p>}
     </>

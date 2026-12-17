@@ -27,7 +27,7 @@ import {
 } from '../services/compression/config.js';
 import { getHeadroomThresholds, setHeadroomThresholds, getTaskWeightShare, setTaskWeightShare } from '../services/router.js';
 import { MCP_ENABLED_SETTING, isMcpServerEnabled } from './mcp.js';
-import { AGENTROUTER_UPSTREAM_API_SETTING, platformDefaultUpstreamApi } from '../lib/upstream-api.js';
+import { platformDefaultUpstreamApi, platformDefaultUpstreamApiSettingKey, multiProtocolPlatforms } from '../lib/upstream-api.js';
 import { z } from 'zod';
 import { getAppVersion } from '../lib/app-version.js';
 import {
@@ -301,28 +301,37 @@ function outputLimitState(): { mode: 'off' | 'auto' | number; effectiveCap: numb
   return { mode, effectiveCap, autoValue: UNIFIED_MAX_TOKENS_AUTO };
 }
 
-// The AgentRouter platform default upstream wire (che.46). Its roster mixes
-// /v1/responses (gpt-6.x) and /v1/chat/completions (gemini-4.x); a model row can
-// pin its own wire, and this is the fallback for rows that don't. Runtime
-// tunable — no restart, no rebuild.
+// The platform-default upstream wire for each multi-protocol provider (che.46).
+// Only providers whose roster mixes /v1/responses and /v1/chat/completions are
+// listed; a model row can pin its own wire, and this is the fallback for rows
+// that don't. The `platforms` array tells the dashboard which providers it may
+// render a picker for (che.55), so a future multi-protocol provider appears
+// here automatically without a client redeploy. Runtime tunable — no restart.
 settingsRouter.get('/upstream-api', (_req: Request, res: Response) => {
-  res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter') });
+  const platforms = multiProtocolPlatforms();
+  res.json({
+    agentrouter: platformDefaultUpstreamApi('agentrouter'),
+    platforms,
+  });
 });
 
-const upstreamApiPutSchema = z.object({
-  agentrouter: z.enum(['chat', 'responses']).optional(),
-});
+const upstreamApiPutSchema = z.object(
+  Object.fromEntries(multiProtocolPlatforms().map(platform => [platform, z.enum(['chat', 'responses']).optional()])),
+);
 
 settingsRouter.put('/upstream-api', (req: Request, res: Response) => {
   const parsed = upstreamApiPutSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: { message: 'agentrouter must be "chat" or "responses"', type: 'invalid_request_error' } });
+    res.status(400).json({ error: { message: 'value must be "chat" or "responses"', type: 'invalid_request_error' } });
     return;
   }
-  if (parsed.data.agentrouter !== undefined) {
-    setSetting(AGENTROUTER_UPSTREAM_API_SETTING, parsed.data.agentrouter);
+  for (const platform of multiProtocolPlatforms()) {
+    const value = parsed.data[platform];
+    if (value !== undefined) {
+      setSetting(platformDefaultUpstreamApiSettingKey(platform), value);
+    }
   }
-  res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter') });
+  res.json({ agentrouter: platformDefaultUpstreamApi('agentrouter'), platforms: multiProtocolPlatforms() });
 });
 
 // Get the unified output-token cap ('off' = disabled, 'auto' = 32768, or an
