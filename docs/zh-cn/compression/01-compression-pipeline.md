@@ -93,6 +93,13 @@ X-FreeLLM-Compress: standard; saved~=1840
 传入 `ccr:<hash>` 引用即可恢复完整原文。引用随存档行一起过期，过期后返回明确错误。
 存档仅在本地（SQLite），不随请求发送给上游 Provider。
 
+### read-lifecycle 折叠
+
+`read-lifecycle` 引擎会对同一路径被后续再次读取（或被修改）的较早 `read` 工具结果做折叠：
+
+- **相同内容重读**（逐字符相同，或经 CRLF 统一、去行尾空白、剥离常见 1-based 行号前缀（如 `12→` / `12:`）后相同）会被替换为短指针 —— `[identical to later read of "path" (tool_call_id=...)]` —— 指向保留完整原文的后续读取。因为相同全文仍存在于输出中，这类折叠**不会写入 `compression_archive`**。
+- **内容已变化的重读**继续走 CCR 存档：旧文本经 `ccr:<hash>` 存档，并将旧版独有、在保留上下文中已不存在的关键事实（error/constraint 行、diff hunk、JSON key、独立数字字面量）附在占位符后，确保保真门通过。若独有关键事实超出附加预算，则保留原文本不折叠，绝不硬删。
+
 ## Live-zone 增量压缩
 
 `liveZoneOnly`（默认 `true`）保持历史轮次字节级不变，使多轮请求保留上游 Provider

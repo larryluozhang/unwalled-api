@@ -12,11 +12,13 @@
 1. **CCR 原文存档与恢复（Compress → Cache → Retrieve）**：有损引擎（`toolfilter`、`read-lifecycle`）删除工具输出前，会把原文存入网关本地 SQLite 表 `compression_archive`，并在压缩结果末尾附上 `[full output archived: ccr:<hash>]`。模型可通过 MCP 工具 `compression_retrieve` 取回完整原文。
 2. **Live-zone 增量压缩（`liveZoneOnly`）**：默认开启。有损引擎只改写**最后一条 user 消息及其之后**的新增内容，历史轮次保持字节级不变，避免破坏上游模型的 Prompt Cache 前缀。
 3. **请求级统计落库**：每次请求写入 `compression_request_stats` 表，可通过 `GET /api/compression/history` 查询每轮压缩字符数、存档次数和引擎丢弃原因。
+4. **read-lifecycle 折叠**：重复读取被折叠 —— 相同内容重读折叠为指向后续完整副本的指针（不产生存档行），内容已变化的重读则保留独有关键事实并附 `ccr:` 引用以便恢复。
 
 ### 安全边界
 
 - **超大输出不丢原文**：单条原文超过 **256 KB**（`ARCHIVE_MAX_CHARS`），或存档写入异常时，引擎**保留原文、不做有损删减**。
 - **保真门兜底**：数字字面量、JSON key、diff hunk、错误/约束行及 `tool_call_id` 配对必须完整存活，否则丢弃该引擎结果。
+- **read-lifecycle 保守策略**：当重读内容已变化时，旧版独有关键事实会被保留，原文经 `ccr:` 存档；若独有关键事实超出附加预算，则保留旧文本不折叠，绝不冒险触发保真门。
 - **失败放行（Fail-open）**：任一引擎异常只跳过该引擎，不影响请求转发。
 - **过期时间**：存档默认保留 **24 小时**（写入时自动清理过期记录）。请勿把存档当作长期记忆库（长期经验提炼请使用 MemOS）。
 

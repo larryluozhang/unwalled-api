@@ -298,7 +298,9 @@ describe('compression engines', () => {
     expect(result.stats.archivedCount ?? 0).toBe(0);
   });
 
-  it('keeps oversized superseded read unchanged when it exceeds the archive cap', () => {
+  it('collapses an oversized identical re-read to a pointer instead of re-reading it twice', () => {
+    // Identical re-reads never need an archive: the later read keeps the full
+    // text verbatim, so the earlier oversized copy can collapse safely.
     const big = 'y'.repeat(ARCHIVE_MAX_CHARS + 1000);
     const result = compressRequest([
       msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/big.ts"}' } }] }),
@@ -306,9 +308,12 @@ describe('compression engines', () => {
       msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/big.ts"}' } }] }),
       msg('tool', big, { tool_call_id: 'r2' }),
     ], { config: config('standard'), recordStats: false });
-    // Oversized content cannot be archived — both reads must stay unchanged.
-    expect(result.messages[1].content).toBe(big);
+    expect(result.messages[1].content).toContain('[identical to later read');
+    expect(result.messages[1].content).toContain('tool_call_id=r2');
     expect(result.messages[3].content).toBe(big);
+    expect(result.stats.discardedByGate).toEqual([]);
+    // No archive row is written for an identical fold.
+    expect(result.stats.archivedCount ?? 0).toBe(0);
   });
 
   it('keeps the original when archiving fails (fail-safe)', () => {
@@ -329,7 +334,7 @@ describe('compression engines', () => {
     }
   });
 
-  it('supersedes an earlier read only when the later copy preserves protected facts', () => {
+  it('collapses an identical re-read to a pointer and keeps the later full text', () => {
     const file = 'export const port = 4321;\n// /repo/src/config.ts\nexport const enabled = true;';
     const result = compressRequest([
       msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/src/config.ts"}' } }] }),
@@ -337,8 +342,99 @@ describe('compression engines', () => {
       msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/src/config.ts"}' } }] }),
       msg('tool', file, { tool_call_id: 'r2' }),
     ], { config: config('standard'), recordStats: false });
-    expect(result.messages[1].content).toContain('[read superseded');
+    expect(result.messages[1].content).toContain('[identical to later read');
+    expect(result.messages[1].content).toContain('tool_call_id=r2');
     expect(result.messages[3].content).toBe(file);
+    expect(result.stats.discardedByGate).toEqual([]);
+    // Identical folds write no archive row (the full text is still present).
+    expect(result.stats.archivedCount ?? 0).toBe(0);
+  });
+
+  it('folds normalized-identical re-reads whose only difference is the line-number prefix', () => {
+    const bodies = [
+      'const app = createServer();',
+      'const db = connectPool();',
+      'function handle(req) { return route(req); }',
+      'const cache = new LRUCache();',
+      'const worker = spawnWorkers();',
+      'const logger = setupLogger();',
+      'if (enabled) start();',
+      'const limit = readLimit();',
+      'await shutdown();',
+      'const health = registerHealth();',
+    ];
+    const oldContent = bodies.map((line, index) => `  ${index + 1}→ ${line}`).join('\n');
+    const newContent = bodies.map((line, index) => `${index + 51}: ${line}`).join('\n');
+    const result = compressRequest([
+      msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{\"path\":\"/repo/src/normalized.ts\"}' } }] }),
+      msg('tool', oldContent, { tool_call_id: 'r1' }),
+      msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{\"path\":\"/repo/src/normalized.ts\"}' } }] }),
+      msg('tool', newContent, { tool_call_id: 'r2' }),
+    ], { config: config('standard'), recordStats: false });
+    // Old read collapses to a pointer (its own 1-based line numbers are kept so
+    // the fidelity gate still sees them) while the later read stays verbatim.
+    expect(result.messages[1].content).toContain('[identical to later read');
+    expect(result.messages[1].content).toContain('num= 1');
+    expect(result.messages[1].content).toContain('num= 10');
+    expect(result.messages[3].content).toBe(newContent);
+    expect(result.stats.discardedByGate).toEqual([]);
+    // Normalized-identical folds write no archive row.
+    expect(result.stats.archivedCount ?? 0).toBe(0);
+  });
+  it('replaces a changed old read with a pointer that preserves its unique facts and ccr recovery', () => {
+    initDb(':memory:');
+    const oldLines = [
+      'service: gatekeeper',
+      'Error: Timeout after 5000ms reading upstream socket',
+      '    at socketConnect (/repo/src/net.ts:42:7)',
+      'exit_code=1',
+      'const legacyPort = 8080;',
+      ...Array.from({ length: 50 }, () => 'config entry with stable padding text to exceed the archive threshold'),
+    ].join('\n');
+    const newLines = [
+      'service: gatekeeper',
+      'upgrade: healthy, latency=12ms',
+      'const newPort = 9090;',
+    ].join('\n');
+    const result = compressRequest([
+      msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{\"path\":\"/repo/gatekeeper.conf\"}' } }] }),
+      msg('tool', oldLines, { tool_call_id: 'r1' }),
+      msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{\"path\":\"/repo/gatekeeper.conf\"}' } }] }),
+      msg('tool', newLines, { tool_call_id: 'r2' }),
+    ], { config: config('standard'), recordStats: false });
+    const oldOutput = String(result.messages[1].content);
+    expect(oldOutput).toContain('[read superseded');
+    // Unique facts from the old version must survive in the final output:
+    // the error line and the old numeric literals that no longer exist.
+    expect(oldOutput).toContain('Error: Timeout after 5000ms reading upstream socket');
+    expect(oldOutput).toContain('8080');
+    expect(oldOutput).toContain('5000');
+    expect(result.messages[3].content).toBe(newLines);
+    expect(result.stats.discardedByGate).toEqual([]);
+    // The changed old read is recoverable through the ccr reference.
+    expect(result.stats.archivedCount ?? 0).toBe(1);
+    const ccrMatch = oldOutput.match(/ccr:[0-9a-f]{16}/);
+    expect(ccrMatch).not.toBeNull();
+    expect(retrieveArchived(ccrMatch![0])).toBe(oldLines);
+  });
+  it('keeps an old read unchanged when its unique facts cannot fit the preservation budget', () => {
+    initDb(':memory:');
+    // A dense stream of distinct numeric literals that far exceeds the 4,000-char
+    // fact budget cannot be folded safely, so the engine falls back to keeping
+    // the original text rather than dropping protected values.
+    const numbers = Array.from({ length: 400 }, (_, index) => `unique_metric_${index}=${10_000_000 + index}`);
+    const oldLines = numbers.join('\n');
+    const newLines = 'healthy: true';
+    const result = compressRequest([
+      msg('assistant', '', { tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/metrics.txt"}' } }] }),
+      msg('tool', oldLines, { tool_call_id: 'r1' }),
+      msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{"path":"/repo/metrics.txt"}' } }] }),
+      msg('tool', newLines, { tool_call_id: 'r2' }),
+    ], { config: config('standard'), recordStats: false });
+    expect(result.messages[1].content).toBe(oldLines);
+    expect(result.messages[3].content).toBe(newLines);
+    expect(result.stats.discardedByGate).toEqual([]);
+    expect(result.stats.archivedCount ?? 0).toBe(0);
   });
 
   it('freezes a recurring system prefix on its third appearance', () => {

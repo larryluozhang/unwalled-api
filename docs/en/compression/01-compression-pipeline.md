@@ -98,6 +98,24 @@ full original text. References expire with their row, after which retrieval
 returns a clear error. The archive is per-instance (local SQLite) and never
 transmitted to the upstream provider.
 
+### read-lifecycle folding
+
+The `read-lifecycle` engine collapses earlier `read` tool results for a path
+that is read (or modified) again later:
+
+- **Identical re-reads** (byte-identical, or equal after normalizing CRLF,
+  trailing whitespace, and common 1-based line-number prefixes such as `12→` /
+  `12:`) are replaced by a short pointer — `[identical to later read of
+  "path" (tool_call_id=...)]` — that references the later read that keeps the
+  full verbatim text. Because the identical full text still exists in the
+  output, this never writes a `compression_archive` row.
+- **Changed re-reads** keep the CCR archive path: the old text is stored via
+  `ccr:<hash>`, and any unique protected facts that no longer exist in the
+  retained context (error/constraint lines, diff hunks, JSON keys, and distinct
+  numeric literals) are embedded in the placeholder so the fidelity gate still
+  passes. If the unique facts cannot fit the preservation budget, the engine
+  keeps the original message unchanged rather than dropping them.
+
 ## Live-zone incremental compression
 
 `liveZoneOnly` (default `true`) keeps historical turns byte-identical so that

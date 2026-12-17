@@ -12,11 +12,13 @@ Release 1.3.20 makes `standard` mode safe for day-to-day coding sessions by addi
 1. **CCR original-text archive and retrieval (Compress → Cache → Retrieve)**: Before lossy engines (`toolfilter`, `read-lifecycle`) remove tool output, the original text is stored in the local SQLite table `compression_archive` and replaced with `[full output archived: ccr:<hash>]`. Agents can retrieve the full text through the `compression_retrieve` MCP tool.
 2. **Live-zone incremental compression (`liveZoneOnly`)**: Enabled by default. Lossy engines only rewrite messages at or after the last `user` message, keeping historical turns byte-identical so upstream prompt-cache prefixes remain valid.
 3. **Per-request statistics**: Each request is recorded in `compression_request_stats` and exposed via `GET /api/compression/history`.
+4. **read-lifecycle folding**: Repeated reads are collapsed — identical re-reads become a pointer to the later full copy (no archive row), while changed reads keep their unique facts and a `ccr:` reference for recovery.
 
 ### Safety guarantees
 
 - **Oversized-output protection**: Content larger than **256 KB** (`ARCHIVE_MAX_CHARS`), or any content whose archive write fails, is left unchanged rather than irreversibly truncated.
 - **Fidelity gate**: Numeric literals, JSON keys, diff hunks, error/constraint lines, and `tool_call_id` pairings must survive; otherwise the engine's output is discarded.
+- **read-lifecycle conservatism**: When a re-read's content changed, the old version's unique facts are preserved and the original is archived (`ccr:`); if they cannot fit the budget the engine keeps the old text unchanged instead of risking the fidelity gate.
 - **Fail-open**: An exception in one engine skips that engine without blocking the request.
 - **Retention**: Archive rows expire after **24 hours** (pruned on write). Long-term knowledge belongs in MemOS, not this short-lived cache.
 
