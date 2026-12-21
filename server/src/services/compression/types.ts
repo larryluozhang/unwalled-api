@@ -42,6 +42,7 @@ export interface EngineContext {
    * preserve upstream prompt-cache prefixes. Computed by the pipeline when
    * liveZoneOnly is enabled; undefined means "no live-zone restriction". */
   liveZoneStartIndex?: number;
+  sessionKey?: string;
 }
 
 export interface EngineInput {

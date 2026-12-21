@@ -287,7 +287,7 @@ const readLifecycleEngine: CompressionEngine = {
       if (removedChars >= ARCHIVE_THRESHOLD_CHARS) {
         let ref: string | null = null;
         try {
-          ref = archiveOriginal(orig);
+          ref = archiveOriginal(orig, context.sessionKey);
         } catch {
           // Archive failure is fail-safe: keep the folded message with its
           // preserved facts (the protected values still survive).

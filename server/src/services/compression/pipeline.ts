@@ -221,6 +221,7 @@ export function compressRequest(
           ...(liveZoneStartIndex !== undefined && !engine.lossless
             ? { liveZoneStartIndex }
             : {}),
+          ...(options.sessionKey ? { sessionKey: options.sessionKey } : {}),
         },
       });
       const outputChars = messageChars(result.messages);

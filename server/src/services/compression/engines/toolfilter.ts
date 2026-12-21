@@ -203,7 +203,7 @@ const toolFilterEngine: CompressionEngine = {
         if (content.length > ARCHIVE_MAX_CHARS) return message;
         let ref: string | null = null;
         try {
-          ref = archiveOriginal(content);
+          ref = archiveOriginal(content, context.sessionKey);
         } catch {
           // Archive failure is fail-safe: keep the original untouched.
           ref = null;

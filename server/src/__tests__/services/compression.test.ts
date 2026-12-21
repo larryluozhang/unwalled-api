@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@freellmapi/shared/types.js';
-import { initDb } from '../../db/index.js';
+import { getDb, initDb } from '../../db/index.js';
 import {
   DEFAULT_COMPRESSION_CONFIG,
   getCompressionConfig,
@@ -401,7 +401,7 @@ describe('compression engines', () => {
       msg('tool', oldLines, { tool_call_id: 'r1' }),
       msg('assistant', '', { tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read_file', arguments: '{\"path\":\"/repo/gatekeeper.conf\"}' } }] }),
       msg('tool', newLines, { tool_call_id: 'r2' }),
-    ], { config: config('standard'), recordStats: false });
+    ], { config: config('standard'), recordStats: false, sessionKey: 'sess-reread' });
     const oldOutput = String(result.messages[1].content);
     expect(oldOutput).toContain('[read superseded');
     // Unique facts from the old version must survive in the final output:
@@ -416,6 +416,9 @@ describe('compression engines', () => {
     const ccrMatch = oldOutput.match(/ccr:[0-9a-f]{16}/);
     expect(ccrMatch).not.toBeNull();
     expect(retrieveArchived(ccrMatch![0])).toBe(oldLines);
+    const row = getDb().prepare('SELECT session_key FROM compression_archive WHERE id = ?')
+      .get(ccrMatch![0]) as { session_key: string | null };
+    expect(row.session_key).toBe('sess-reread');
   });
   it('keeps an old read unchanged when its unique facts cannot fit the preservation budget', () => {
     initDb(':memory:');
@@ -633,6 +636,11 @@ describe('CCR compression archive', () => {
 });
 
 describe('compression live-zone', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+  });
+
   it('computes live-zone boundary as the last user turn', () => {
     const messages: ChatMessage[] = [
       msg('user', 'turn one'),
@@ -714,7 +722,7 @@ describe('compression live-zone', () => {
         }],
       }),
       msg('tool', bigOutput, { tool_call_id: 'big' }),
-    ], { config: { ...config('standard'), liveZoneOnly: false }, recordStats: false });
+    ], { config: { ...config('standard'), liveZoneOnly: false }, recordStats: false, sessionKey: 'sess-live' });
     const output = String(result.messages[1].content);
     expect(output).toContain('[full output archived: ccr:');
     const match = output.match(/ccr:([0-9a-f]+)/);
@@ -723,6 +731,9 @@ describe('compression live-zone', () => {
     expect(original).toBe(bigOutput);
     expect(result.stats.archivedCount).toBe(1);
     expect(result.stats.archivedChars).toBeGreaterThan(0);
+    const row = getDb().prepare('SELECT session_key FROM compression_archive WHERE id = ?')
+      .get(`ccr:${match![1]}`) as { session_key: string | null };
+    expect(row.session_key).toBe('sess-live');
   });
 });
 
