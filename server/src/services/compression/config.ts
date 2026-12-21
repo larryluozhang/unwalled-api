@@ -26,6 +26,16 @@ const engineDefaults: Record<string, CompressionEngineConfig> = {
   relevance: { enabled: true, maxChars: 18_000 },
   aging: { enabled: true, liveTurns: 3, condenseAfterTurns: 8 },
   'hard-budget': { enabled: true },
+  // P2: tool-DEFINITION compression. Default OFF — filtering the tools array
+  // changes what the upstream model can see, so it stays an explicit opt-in
+  // until a given client's compatibility is confirmed (see docs/compression).
+  toolschema: {
+    enabled: false,
+    minTools: 12,
+    minChars: 24_000,
+    maxTools: 24,
+    keepRecentTurns: 6,
+  },
 };
 
 export const DEFAULT_COMPRESSION_CONFIG: CompressionConfig = {

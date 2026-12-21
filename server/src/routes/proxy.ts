@@ -15,7 +15,7 @@ import { contentToString, messageHasImage, normalizeOutboundContent, sanitizeRes
 import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
-import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
+import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled, droppedToolError } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
@@ -37,7 +37,7 @@ import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
 import type { AffinityContext } from '../services/cache-affinity.js';
 import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
 import { claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
-import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
+import { compressRequest, formatCompressionHeader, droppedToolCalled } from '../services/compression/pipeline.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 
 export const proxyRouter = Router();
@@ -1605,7 +1605,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   const tool_choice = parsed.data.tool_choice === 'any' ? 'required' as const : parsed.data.tool_choice ?? undefined;
   // che.13: 仅缺省时才补 'function'——显式的 builtin_function（Kimi $web_search）
   // 必须原样保留，否则被改回 'function' 后上游按函数名校验拒绝（$ 开头不合法）。
-  const tools = parsed.data.tools?.map(t => ({ ...t, type: t.type ?? ('function' as const) }));
+  let tools = parsed.data.tools?.map(t => ({ ...t, type: t.type ?? ('function' as const) }));
   const parallel_tool_calls = parsed.data.parallel_tool_calls ?? undefined;
 
   // Pairing state for id-less tool calls (#200): every tool_call id (given or
@@ -1741,6 +1741,28 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       : typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'] : undefined,
   });
   messages = compressionResult.messages;
+  // Tool-schema filtering (P2): when the pipeline shrank the tools array, the
+  // filtered view is what every downstream consumer (routing, cache affinity,
+  // fusion, dispatch) must see. Fail-open — the pipeline only returns `tools`
+  // when it actually shrank the list.
+  // Tool-schema filtering (P2): when the pipeline shrank the tools array, the
+  // filtered view is what every downstream consumer (routing, cache affinity,
+  // fusion, dispatch) must see. Fail-open — the pipeline only returns `tools`
+  // when it actually shrank the list.
+  // The client's FULL tool list, preserved for fail-open recovery: if the
+  // model calls a dropped tool, the non-stream path re-dispatches once with
+  // this list. Only captured when filtering actually shrank the array.
+  let fullTools: typeof tools;
+  let droppedToolNames: Set<string> | undefined;
+  if (compressionResult.tools) {
+    fullTools = tools;
+    droppedToolNames = new Set(compressionResult.stats?.toolSchema?.dropped ?? []);
+    tools = compressionResult.tools;
+  }
+  // Request-scoped flag: the loop sets this once the model has been shown the
+  // filtered list and still reached for a dropped tool, so the NEXT attempt
+  // restores the full list (one retry, bounded).
+  let restoreFullTools = false;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   // Server-enforced system prompt (#411): injected AFTER compression so it is
@@ -2595,6 +2617,24 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // past the point of no return — the catch below would have to tear
           // the SSE stream down with a `stream_error`, which is strictly worse
           // for the client than forwarding a tool call the schema dislikes.
+          // Fail-open recovery (P2 tool-schema filtering) for the stream
+          // path: if the model called a dropped tool BEFORE the stream headers
+          // were committed, restore the FULL tool list and retry. Once headers
+          // are sent the retry is impossible — the client's SSE sequence is
+          // already on the wire — so a post-commit dropped-tool call is passed
+          // through unchanged (the client owns that tool's definition anyway).
+          if (droppedToolNames && !restoreFullTools && !headerSent) {
+            const calledNames = completedCalls
+              .map(c => c.function.name)
+              .filter((name): name is string => Boolean(name));
+            if (droppedToolCalled(droppedToolNames, calledNames.map(name => ({ function: { name } })))) {
+              restoreFullTools = true;
+              if (fullTools) tools = fullTools;
+              console.log(`[Proxy/stream] model called a dropped tool under filtered schema — restoring full tool set (1 retry)`);
+              throw droppedToolError(route.displayName, calledNames.find(n => droppedToolNames.has(n)) ?? '');
+            }
+          }
+
           // Off-by-default or not, this check must never turn a served answer
           // into a broken one.
           if (isToolArgumentValidationEnabled() && !headerSent && completedCalls.length > 0) {
@@ -2892,6 +2932,27 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           }
           if (enforced.healed && respMsg) {
             respMsg.content = enforced.content;
+          }
+        }
+
+        // Fail-open recovery (P2 tool-schema filtering): when the gateway
+        // shrank the tools array and the model still called a dropped tool,
+        // the filtered view was insufficient. Restore the FULL tool list and
+        // retry ONCE. Only in the non-stream path — a stream that already
+        // committed headers cannot silently swap tools, so it lets the call
+        // through (the client still owns that tool's definition).
+        if (droppedToolNames && !restoreFullTools) {
+          const calledNames = (respMsg?.tool_calls ?? [])
+            .map(tc => tc.function?.name)
+            .filter((name): name is string => Boolean(name));
+          if (droppedToolCalled(droppedToolNames, calledNames.map(name => ({ function: { name } })))) {
+            restoreFullTools = true;
+            if (fullTools) tools = fullTools;
+            console.log(`[Proxy] model called a dropped tool under filtered schema — restoring full tool set (1 retry)`);
+            // Throwing here is pre-write, so the loop retries the same
+            // request. skipModelForRequest rules the (model,key) out for this
+            // request only; the same-route transient retry re-dispatches it.
+            throw droppedToolError(route.displayName, calledNames.find(n => droppedToolNames.has(n)) ?? '');
           }
         }
 

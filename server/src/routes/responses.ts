@@ -652,6 +652,10 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
       : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   messages = compressionResult.messages;
+  // Tool-schema filtering (P2): the wire body (toolSchemas / tool_choice above)
+  // keeps the FULL list so argument repair and the tool-choice mapping stay
+  // correct, but the DISPATCHED tools array adopts the shrunken list.
+  if (compressionResult.tools) completionOpts.tools = compressionResult.tools;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   // Server-enforced system prompt (#411): after compression so it is never

@@ -14,17 +14,21 @@ import {
   messageChars,
   textContent,
 } from './helpers.js';
-import { getRegisteredEngines } from './registry.js';
+import { getRegisteredEngines, getRegisteredToolSchemaFilters } from './registry.js';
 import { recordCompressionStats } from './stats.js';
 import { getDb } from '../../db/index.js';
 import { computeLiveZoneStartIndex } from './live-zone.js';
 import type {
   CompressRequestOptions,
+  CompressionConfig,
   CompressionMode,
   CompressionRequestStats,
   CompressionResult,
   CompressionStageStats,
+  ToolCallOrigin,
+  ToolSchemaStats,
 } from './types.js';
+import type { ChatToolDefinition } from '@freellmapi/shared/types.js';
 
 const MODE_ENGINES: Record<CompressionMode, Set<string>> = {
   off: new Set(),
@@ -41,6 +45,11 @@ const MODE_ENGINES: Record<CompressionMode, Set<string>> = {
     'hard-budget',
   ]),
 };
+
+// Tool-schema filtering is a property of the tools array, not of the message
+// mode, but it is still gated by the mode: only standard/aggressive requests
+// may shrink the tools list. lossless never touches definitions.
+const TOOL_SCHEMA_MODES: Set<CompressionMode> = new Set(['standard', 'aggressive']);
 
 const prefixOccurrences = new Map<string, number>();
 const MAX_PREFIXES = 5_000;
@@ -130,6 +139,121 @@ function persistRequestStats(
   }
 }
 
+/**
+ * Run the registered tool-schema filters against the request's tools array.
+ * Returns the (possibly shrunken) tools list plus stats. Fail-open: any filter
+ * exception, or a result that does not shrink, leaves `tools` unchanged. Only
+ * runs when the caller supplied tools and at least one filter is enabled.
+ *
+ * This is intentionally SEPARATE from the message engines: it rewrites
+ * options.tools, not messages, and must run even when mode === 'off'? No —
+ * like every other engine it is gated by the resolved compression mode. It
+ * runs only in standard/aggressive (see TOOL_SCHEMA_MODES), and even then only
+ * when the filter's own `enabled` flag is set (default off).
+ */
+function runToolSchemaFilters(
+  tools: ChatToolDefinition[] | undefined,
+  messages: ChatMessage[],
+  config: CompressionConfig,
+  mode: CompressionMode,
+  context: {
+    frozenMessageIndexes: ReadonlySet<number>;
+    toolCallOrigins: ReadonlyMap<string, ToolCallOrigin>;
+    liveZoneStartIndex?: number;
+    sessionKey?: string;
+  },
+  targetTokens?: number,
+): { tools?: ChatToolDefinition[]; stats?: ToolSchemaStats } {
+  if (!tools || tools.length === 0) return {};
+  if (!TOOL_SCHEMA_MODES.has(mode)) return {};
+  const filters = getRegisteredToolSchemaFilters();
+  if (filters.length === 0) return {};
+  let currentTools = tools;
+  let bestStats: ToolSchemaStats | undefined;
+  for (const filter of filters) {
+    const engineConfig = config.engines[filter.id] ?? { enabled: false };
+    if (!engineConfig.enabled) {
+      const originalCount = currentTools.length;
+      const originalChars = JSON.stringify(currentTools).length;
+      bestStats = {
+        originalCount,
+        keptCount: originalCount,
+        applied: false,
+        discarded: 'disabled',
+        dropped: [],
+        originalChars,
+        keptChars: originalChars,
+      };
+      continue;
+    }
+    try {
+      const validated = filter.configSchema.safeParse({
+        ...engineConfig,
+        trustProjectFilters: config.trustProjectFilters,
+      });
+      if (!validated.success) throw new Error(`Invalid ${filter.id} configuration`);
+      const result = filter.apply({
+        messages,
+        tools: currentTools,
+        config: validated.data,
+        context: {
+          mode,
+          tools,
+          targetTokens,
+          frozenMessageIndexes: context.frozenMessageIndexes,
+          toolCallOrigins: context.toolCallOrigins,
+          ...(context.liveZoneStartIndex !== undefined ? { liveZoneStartIndex: context.liveZoneStartIndex } : {}),
+          ...(context.sessionKey ? { sessionKey: context.sessionKey } : {}),
+        },
+      });
+      const details = (result.details ?? {}) as Record<string, unknown>;
+      const originalCount = typeof details.originalCount === 'number' ? details.originalCount : currentTools.length;
+      const keptCount = typeof details.keptCount === 'number' ? details.keptCount : result.tools.length;
+      const originalChars = typeof details.originalChars === 'number' ? details.originalChars : JSON.stringify(currentTools).length;
+      const keptChars = typeof details.keptChars === 'number' ? details.keptChars : JSON.stringify(result.tools).length;
+      const dropped = Array.isArray(details.dropped) ? details.dropped.map(String) : [];
+      const discarded = typeof details.discarded === 'string' ? details.discarded as ToolSchemaStats['discarded'] : undefined;
+      if (discarded || keptChars >= originalChars || result.tools.length >= currentTools.length) {
+        bestStats = {
+          originalCount,
+          keptCount: currentTools.length,
+          applied: false,
+          ...(discarded ? { discarded } : {}),
+          dropped: [],
+          originalChars,
+          keptChars: originalChars,
+        };
+        continue;
+      }
+      currentTools = result.tools;
+      bestStats = {
+        originalCount,
+        keptCount,
+        applied: true,
+        dropped,
+        originalChars,
+        keptChars,
+      };
+    } catch {
+      const originalCount = currentTools.length;
+      const originalChars = JSON.stringify(currentTools).length;
+      bestStats = {
+        originalCount,
+        keptCount: originalCount,
+        applied: false,
+        discarded: 'exception',
+        dropped: [],
+        originalChars,
+        keptChars: originalChars,
+      };
+    }
+  }
+  if (bestStats && bestStats.applied && bestStats.keptChars < bestStats.originalChars) {
+    return { tools: currentTools, stats: bestStats };
+  }
+  return { stats: bestStats };
+}
+
 export function compressRequest(
   messages: ChatMessage[],
   options: CompressRequestOptions = {},
@@ -176,6 +300,24 @@ export function compressRequest(
         ? Math.max(1, Math.floor(config.autoTriggerEstTokens! * 0.9))
         : undefined
     );
+  // Tool-DEFINITION filtering runs as its own stage: it rewrites the tools
+  // array (options.tools), not messages, so the message engines below never see
+  // it. It is fail-open — a non-shrink or any throw leaves tools untouched.
+  const toolCallOrigins = buildToolCallOrigins(messages);
+  const toolSchema = runToolSchemaFilters(
+    options.tools,
+    messages,
+    config,
+    mode,
+    {
+      frozenMessageIndexes: new Set([...stableFrozen, ...cacheFrozen]),
+      toolCallOrigins,
+      ...(liveZoneStartIndex !== undefined ? { liveZoneStartIndex } : {}),
+      ...(options.sessionKey ? { sessionKey: options.sessionKey } : {}),
+    },
+    targetTokens,
+  );
+
   let current = messages;
   const stages: CompressionStageStats[] = [];
   const enginesApplied: string[] = [];
@@ -214,7 +356,7 @@ export function compressRequest(
         config: validated.data,
         context: {
           mode,
-          tools: options.tools,
+          tools: toolSchema.tools ?? options.tools,
           targetTokens,
           frozenMessageIndexes,
           toolCallOrigins: buildToolCallOrigins(current),
@@ -314,6 +456,7 @@ export function compressRequest(
     stages,
     archivedCount: archivedRefs.length,
     archivedChars,
+    ...(toolSchema.stats ? { toolSchema: toolSchema.stats } : {}),
   };
   if (options.recordStats !== false) recordCompressionStats(mode, stats);
   persistRequestStats(options.requestId, options.sessionKey, stats, mode);
@@ -322,7 +465,27 @@ export function compressRequest(
     mode,
     cacheKey: compressionConfigFingerprint(config, mode),
     stats,
+    ...(toolSchema.tools ? { tools: toolSchema.tools } : {}),
   };
+}
+
+/**
+ * Fail-open detection for tool-schema filtering: given the set of tool names
+ * that were DROPPED from a filtered request and the tool calls the model just
+ * produced, return whether the model invoked a dropped tool. When it did, the
+ * filtered view was insufficient and the caller must re-dispatch once with the
+ * client's FULL tool list. Bounded by the caller (one retry).
+ */
+export function droppedToolCalled(
+  droppedNames: ReadonlySet<string>,
+  toolCalls: Array<{ function?: { name?: string } }>,
+): boolean {
+  if (droppedNames.size === 0) return false;
+  for (const call of toolCalls) {
+    const name = call.function?.name;
+    if (name && droppedNames.has(name)) return true;
+  }
+  return false;
 }
 
 export function formatCompressionHeader(result: CompressionResult): string {

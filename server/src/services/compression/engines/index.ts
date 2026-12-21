@@ -6,3 +6,4 @@ import './jsoncompact.js';
 import './relevance.js';
 import './aging.js';
 import './hard-budget.js';
+import './toolschema.js';

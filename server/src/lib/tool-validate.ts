@@ -160,6 +160,25 @@ export function invalidToolArgumentsError(displayName: string, reasons: string[]
  * Verdicts for a whole turn's tool calls. Returns the reasons for those that
  * violate their schema; an empty array means the turn is servable.
  */
+/**
+ * Thrown when the gateway shrank the tools array (P2 tool-schema filtering)
+ * and the model STILL called a tool that was dropped. This is the fail-open
+ * signal: instead of serving a broken/empty tool call, the non-stream path
+ * retries ONCE with the client's FULL tool list.
+ *
+ * `skipBench` — the provider is healthy; the filtered view was insufficient, so
+ * no cooldown/penalty. `skipModelForRequest` — a sibling key/model behaves the
+ * same, so rule the model out for THIS request (the full-tools retry uses the
+ * same model, which is fine). `restoreFullTools` — a request-scoped one-shot
+ * flag the surface reads to swap back the unfiltered tools array.
+ */
+export function droppedToolError(displayName: string, toolName: string): Error {
+  return Object.assign(
+    new Error(`dropped tool '${toolName}' called by ${displayName}; restoring full tool set`),
+    { skipBench: true, skipModelForRequest: true, restoreFullTools: true, droppedTool: toolName },
+  );
+}
+
 export function invalidToolCallReasons(
   calls: Array<{ function?: { name?: string; arguments?: string } }> | undefined,
   schemas: Map<string, unknown>,

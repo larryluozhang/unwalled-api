@@ -502,7 +502,8 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     return;
   }
   let { messages } = converted;
-  const { tools, tool_choice, hasImage, wantsTools } = converted;
+  let { tools } = converted;
+  const { tool_choice, hasImage, wantsTools } = converted;
   // Downscale over-threshold inline images before compression/estimation so
   // the budget, routing, and upstream transfer all see the shrunk bytes
   // (see lib/image-normalize.ts). The cache-control detection below reads the
@@ -527,6 +528,8 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
       : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
   });
   messages = compressionResult.messages;
+  // Tool-schema filtering (P2): adopt the shrunken tools list when present.
+  if (compressionResult.tools) tools = compressionResult.tools;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   const estimatedInputTokens = estimateTokens(messages);
