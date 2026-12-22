@@ -14,6 +14,7 @@
 import { getDb, getUnifiedApiKey, initDb } from '../db/index.js';
 import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './audit-settings.js';
 import { customModelSeed } from '../services/custom-model-seed.js';
+import { applyModelOverrides, upsertModelOverrides, type ModelOverridePatch } from '../services/model-state.js';
 import { decrypt } from '../lib/crypto.js';
 import { readFileSync } from 'node:fs';
 
@@ -320,13 +321,18 @@ async function listRemoteModels(platform: string, baseUrl: string | null, apiKey
 
 type Db = ReturnType<typeof getDb>;
 
-/** 读-合并-写 model_overrides（不覆盖用户已有选择） */
+/** 审计写 override 的唯一出口：写 model_overrides 并立刻应用到 models 表。
+ *
+ *  2026-12-22 修复（modelscope 名册漂移事故）：旧实现自己手写
+ *  INSERT INTO model_overrides，从不应用。路由查询是
+ *  `JOIN models m ... AND m.enabled = 1`（services/router.ts:1238），所以
+ *  hard_dead 的自动摘除毫无效果——被判死的模型照样被选中，每次 400
+ *  "has no provider supported"；已下架项以 enabled=1 留在链上。
+ *  catalog-sync 的写路径（catalog-sync.ts:447/561）一直是写 override 后
+ *  紧跟 applyModelOverrides，审计漏了这一步。 */
 function mergeOverride(db: Db, platform: string, modelId: string, patch: Record<string, unknown>): void {
-  const row = db.prepare('SELECT overrides_json FROM model_overrides WHERE platform = ? AND model_id = ?').get(platform, modelId) as { overrides_json: string } | undefined;
-  const existing = row ? (JSON.parse(row.overrides_json) as Record<string, unknown>) : {};
-  const merged = { ...existing, ...patch };
-  db.prepare("INSERT OR REPLACE INTO model_overrides (platform, model_id, overrides_json, updated_at) VALUES (?, ?, ?, datetime('now'))")
-    .run(platform, modelId, JSON.stringify(merged));
+  upsertModelOverrides(db, platform, modelId, patch as ModelOverridePatch);
+  applyModelOverrides(db, platform, modelId);
 }
 
 async function main(): Promise<void> {
