@@ -2,6 +2,10 @@
 
 # 压缩域 —— 变更日志
 
+## 2026-12-22 —— 工具定义（Schema）筛选（`toolschema`，默认关闭）
+
+- **che.56** `feat(compression): tool-definition schema filtering with fail-open recovery` — 工具数多、Schema 体积大时按当前轮次确定性筛选保留相关工具定义；模型调用被筛工具时自动恢复完整 `tools` 并重发一次；记录客户端兼容性（每轮重发完整列表的 Claude Code / Kimi Code 等透明可用，缓存工具状态者应保持关闭）。
+
 `docs/compression/` 的文档修订历史。最近的在前。
 
 ## 2026-12-17 —— read-lifecycle 折叠优化（相同重读指针化、变化重读保留关键事实）

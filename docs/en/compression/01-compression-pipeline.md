@@ -22,8 +22,8 @@ Once settings have been saved in the dashboard, the stored setting takes precede
 | --- | --- |
 | `off` | No request rewriting. This is a master switch; a request header cannot enable it. |
 | `lossless` | Repeated-block deduplication, whitespace hygiene, and reversible homogeneous-JSON table encoding. |
-| `standard` | Lossless engines plus command-aware tool-output filtering and stale file-read supersession. |
-| `aggressive` | Standard engines plus older-turn condensation, lexical relevance filtering, and an optional hard token target. |
+| `standard` | Lossless engines plus command-aware tool-output filtering, stale file-read supersession, and optional tool-definition (schema) filtering (off by default). |
+| `aggressive` | Standard engines plus older-turn condensation, lexical relevance filtering, an optional hard token target, and tool-definition (schema) filtering (off by default). |
 
 The dashboard also controls each engine independently, the estimated-token auto-trigger, target size, stable-prefix freezing, and whether repository-local filters are trusted.
 
@@ -76,6 +76,64 @@ Additional JSON filter definitions can be loaded from:
 - `.freellmapi/filters.json` in the project, only when **Trust project filter files** is enabled.
 
 Project filters are disabled by default because repositories may be untrusted.
+
+## Tool-definition (schema) filtering
+
+Long agent sessions can also pay a large, repeated cost for the **tool
+definitions** (`tools` in the OpenAI chat body) rather than for tool output. When
+a client such as Claude Code or Kimi Code ships dozens of tool schemas on every
+turn, the definitions alone can dominate the prompt. The `toolschema` engine
+addresses this by forwarding only the definitions plausibly relevant to the
+current turn.
+
+This engine is **off by default** (`engines.toolschema.enabled = false`) and runs
+only in `standard` or `aggressive` mode. It never touches messages — it rewrites
+the `tools` array — so it is documented separately from the message engines.
+
+What it does:
+
+- Skips requests with fewer than `minTools` definitions (default `12`) or whose
+  serialized `tools` array is under `minChars` (default `24000`) — a small list is
+  not worth the risk of a recovery round-trip.
+- Ranks each tool deterministically against the trailing turns of the
+  conversation (last user message plus recent assistant intent), by exact name
+  match, keyword overlap with the tool name/description/parameter names, and a
+  large bonus for any tool already invoked in the recent window.
+- Keeps the top `maxTools` (default `24`) by score, **always preserving the
+  client's original ordering** so the forwarded array stays a stable subsequence
+  and provider cache prefixes remain valid.
+- Declines (fail-open) when the filtered list would not be smaller, when the
+  filter throws, or when the filter is disabled — the original list is forwarded
+  unchanged.
+
+### Fail-open recovery
+
+Filtering the tools array is only safe because a model that can't find a tool it
+needed can still be served correctly:
+
+- **Non-streaming:** if the model calls a tool that was dropped, the gateway
+  restores the client's full `tools` list and re-dispatches the same request
+  **once**. This is a pre-write retry, so the client never sees the filtered
+  attempt. The retry does not bench the model or key — the provider is healthy;
+  the filtered view was simply insufficient.
+- **Streaming:** the same check runs before SSE headers are committed, so an
+  early dropped-tool call still triggers the full-tools retry. A dropped-tool
+  call that arrives *after* the stream has committed is passed through unchanged
+  — the client owns that tool's definition, so serving it is correct.
+
+Statistics surface this in `stats.toolSchema` (`originalCount`, `keptCount`,
+`applied`, `dropped`, `originalChars`, `keptChars`), and the `X-FreeLLM-Compress`
+header reflects any resulting savings.
+
+**Compatibility note.** Tool-schema filtering changes what the upstream model can
+see, so it stays opt-in until a given client's behavior is confirmed. Clients
+that **re-send the full `tools` array on every request** (Claude Code, Kimi Code,
+and most OpenAI-compatible agents) work transparently: each request is filtered
+independently, and the fail-open retry covers the rare dropped-tool call. Clients
+that cache or reference server-side tool state, or that require a fixed tool set
+across turns, should leave this engine off. Because the forwarded array is a
+stable, deterministic subsequence, the provider prompt-cache prefix for the tools
+block remains byte-stable across identical requests.
 
 ## Design boundaries
 

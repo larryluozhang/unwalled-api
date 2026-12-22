@@ -37,7 +37,7 @@ import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
 import type { AffinityContext } from '../services/cache-affinity.js';
 import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
 import { claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
-import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
+import { compressRequest, formatCompressionHeader, droppedToolCalled } from '../services/compression/pipeline.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 
 export const proxyRouter = Router();
@@ -1605,7 +1605,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   const tool_choice = parsed.data.tool_choice === 'any' ? 'required' as const : parsed.data.tool_choice ?? undefined;
   // che.13: 仅缺省时才补 'function'——显式的 builtin_function（Kimi $web_search）
   // 必须原样保留，否则被改回 'function' 后上游按函数名校验拒绝（$ 开头不合法）。
-  const tools = parsed.data.tools?.map(t => ({ ...t, type: t.type ?? ('function' as const) }));
+  let tools = parsed.data.tools?.map(t => ({ ...t, type: t.type ?? ('function' as const) }));
   const parallel_tool_calls = parsed.data.parallel_tool_calls ?? undefined;
 
   // Pairing state for id-less tool calls (#200): every tool_call id (given or
@@ -1741,6 +1741,24 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
       : typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'] : undefined,
   });
   messages = compressionResult.messages;
+  // Tool-schema filtering (P2): when the pipeline shrank the tools array, the
+  // filtered view is what every downstream consumer (routing, cache affinity,
+  // fusion, dispatch) must see. Fail-open — the pipeline only returns `tools`
+  // when it actually shrank the list.
+  // Tool-schema filtering (P2): when the pipeline shrank the tools array, the
+  // filtered view is what every downstream consumer (routing, cache affinity,
+  // fusion, dispatch) must see. Fail-open — the pipeline only returns `tools`
+  // when it actually shrank the list.
+  // The client's FULL tool list, preserved for fail-open recovery: if the
+  // model calls a dropped tool, the non-stream path re-dispatches once with
+  // this list. Only captured when filtering actually shrank the array.
+  let fullTools: typeof tools;
+  let droppedToolNames: Set<string> | undefined;
+  if (compressionResult.tools) {
+    fullTools = tools;
+    droppedToolNames = new Set(compressionResult.stats?.toolSchema?.dropped ?? []);
+    tools = compressionResult.tools;
+  }
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   // Server-enforced system prompt (#411): injected AFTER compression so it is
@@ -2796,11 +2814,36 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           throw streamErr;
         }
       } else {
-        const result = await route.provider.chatCompletion(
+        // Tool-schema filtering (P2) can shrink `tools`; if the model then calls
+        // a tool we dropped, fail open by re-dispatching ONCE with the client's
+        // full list. Done inline (same route, same key, no fallback bookkeeping)
+        // precisely because the model is healthy — this must never bench the
+        // provider or rule the model out for the request.
+        let result = await route.provider.chatCompletion(
           route.apiKey, outboundMessages, route.modelId,
           { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, ...samplingParams, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]) },
           quotaContextForRoute(route, 'chat/completions'),
         );
+        if (droppedToolNames && fullTools) {
+          const calledNames = (result.choices?.[0]?.message?.tool_calls ?? [])
+            .map(tc => tc.function?.name)
+            .filter((name): name is string => Boolean(name))
+            .map(name => ({ function: { name } }));
+          if (droppedToolCalled(droppedToolNames, calledNames)) {
+            console.log(`[Proxy] model called a dropped tool under filtered schema on ${route.displayName} — re-dispatching once with the full tool set`);
+            try {
+              result = await route.provider.chatCompletion(
+                route.apiKey, outboundMessages, route.modelId,
+                { temperature, max_tokens, top_p, stop, tools: fullTools, tool_choice, parallel_tool_calls, ...samplingParams, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]) },
+                quotaContextForRoute(route, 'chat/completions'),
+              );
+            } catch {
+              // Recovery failed: fall through with the filtered response rather
+              // than turning a servable turn into an error. The client owns the
+              // dropped tool's definition, so the original call still works.
+            }
+          }
+        }
 
         // Raw upstream-reported model, captured BEFORE the contract overwrite
         // below destroys it — the only evidence when a provider silently
