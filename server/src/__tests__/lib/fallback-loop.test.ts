@@ -702,6 +702,28 @@ describe('runFallbackLoop: a provider-level failure skips the whole platform (#7
     expect(state.skipPlatforms.size).toBe(0);
   });
 
+  it('a custom relay timeout skips only that endpoint, never the shared custom platform', async () => {
+    // auto:kimi's two Qiniu relays both live on platform='custom'. A socket
+    // death on relay A used to add bare 'custom' to skipPlatforms, so the
+    // retry skipped relay B too and the turn died on a bare 429.
+    const state = newFallbackState();
+    const dispatch = vi.fn()
+      .mockRejectedValueOnce(new Error('read ECONNRESET'))
+      .mockResolvedValueOnce('done');
+    const relayA = fakeRoute({ platform: 'custom', modelId: 'deepseek-v4.1-flash-1017', endpointScope: 'https://relay-a.example.com/v1' });
+    const relayB = fakeRoute({ platform: 'custom', modelId: 'deepseek-v4.1-flash-1214', endpointScope: 'https://relay-b.example.com/v1' });
+    const route = vi.fn()
+      .mockImplementationOnce(() => relayA)
+      .mockImplementationOnce(() => relayB);
+
+    await runFallbackLoop(hooksSkeleton({ maxRetries: 3, state, route, dispatch }));
+
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect((dispatch.mock.calls[1][0] as RouteResult).endpointScope).toBe('https://relay-b.example.com/v1');
+    expect(state.skipPlatforms.has('custom')).toBe(false);
+    expect(state.skipPlatforms.has('custom@https://relay-a.example.com/v1')).toBe(true);
+  });
+
   it('invalid tool arguments rule out the MODEL, never the platform', async () => {
     // The provider served the turn perfectly; the model wrote a bad call. The
     // sibling key would write the same one (skipModelForRequest), but alpha's

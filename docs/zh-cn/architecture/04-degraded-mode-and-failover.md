@@ -239,6 +239,8 @@ interface FallbackHooks {
 - 全配置（无密钥、无提供方） → 503 `no_providers_configured`
 - 全 too_large (+ 配置) → 413 `context_length_exceeded`
 - 部分 time_bound、其余配置/too_large → 429 带 `retryAtMs`
+- 冷却配合本次请求跳过时可保留 `retryAtMs`；能力过滤仍然优先
+- 所有候选仅被启发式冷却挡住时，最多等待 15s（`FALLBACK_COOLDOWN_WAIT_MS`）到最近恢复点，然后重试一次
 - 否则 → 429 `routing_exhausted`
 
 ---

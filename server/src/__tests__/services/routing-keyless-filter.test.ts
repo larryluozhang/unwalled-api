@@ -142,3 +142,68 @@ describe('keyless-platform prefilter', () => {
     expect(routingExhaustionBody(err).status).toBe(503);
   });
 });
+
+describe('custom endpoint cooldown exhaustion', () => {
+  beforeEach(() => {
+    process.env.DEV_MODE = 'true';
+    process.env.NODE_ENV = 'test';
+    initDb(':memory:');
+    setRoutingStrategy('priority');
+    const db = getDb();
+    db.prepare("DELETE FROM settings WHERE key = 'active_profile_id'").run();
+    db.prepare('DELETE FROM fallback_config').run();
+    db.prepare('DELETE FROM profile_models').run();
+    db.prepare('DELETE FROM models').run();
+    db.prepare('DELETE FROM api_keys').run();
+    db.prepare('DELETE FROM rate_limit_cooldowns').run();
+    vi.clearAllMocks();
+    (ratelimit.canMakeRequest as any).mockReturnValue(true);
+    (ratelimit.canUseTokens as any).mockReturnValue(true);
+    (ratelimit.isOnCooldown as any).mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('two auto:kimi relays benched on heuristic cooldowns → 429 whose retryAtMs is the soonest reset', async () => {
+    const { setCooldown } = await vi.importActual<typeof import('../../services/ratelimit.js')>('../../services/ratelimit.js');
+    const db = getDb();
+    const endpointA = 'https://relay-a.example.com/v1';
+    const endpointB = 'https://relay-b.example.com/v1';
+    db.prepare(
+      "INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url) VALUES ('custom', 'relay A', 'enc', 'iv', 'tag', 'healthy', 1, ?)"
+    ).run(endpointA);
+    db.prepare(
+      "INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url) VALUES ('custom', 'relay B', 'enc', 'iv', 'tag', 'healthy', 1, ?)"
+    ).run(endpointB);
+    const keyA = (db.prepare("SELECT id FROM api_keys WHERE label = 'relay A'").get() as any).id;
+    const keyB = (db.prepare("SELECT id FROM api_keys WHERE label = 'relay B'").get() as any).id;
+    const modelA = insertModel('custom', 'deepseek-v4.1-flash-1017', 1);
+    const modelB = insertModel('custom', 'deepseek-v4.1-flash-1214', 2);
+    db.prepare('UPDATE models SET key_id = ?, endpoint_scope = ? WHERE id = ?').run(keyA, endpointA, modelA);
+    db.prepare('UPDATE models SET key_id = ?, endpoint_scope = ? WHERE id = ?').run(keyB, endpointB, modelB);
+
+    const soonest = Date.now() + 90_000;
+    setCooldown('custom', 'deepseek-v4.1-flash-1017', keyA, 120_000, 'heuristic');
+    setCooldown('custom', 'deepseek-v4.1-flash-1214', keyB, 90_000, 'heuristic');
+    // This file mocks isOnCooldown to false for the happy-path cases; this test
+    // needs the real cooldown gate.
+    (ratelimit.isOnCooldown as any).mockReturnValue(true);
+
+    let err: any;
+    try {
+      routeRequest(100);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeDefined();
+    // Both relays' diagnostics are time-bound, so the exhaustion body keeps the
+    // cooldown reset instead of degrading to a bare 429 with no Retry-After.
+    expect(routingExhaustionBody(err)).toMatchObject({
+      status: 429,
+      code: 'rate_limit_exceeded',
+    });
+    expect(routingExhaustionBody(err).retryAtMs).toBeGreaterThanOrEqual(soonest - 5_000);
+  });
+});

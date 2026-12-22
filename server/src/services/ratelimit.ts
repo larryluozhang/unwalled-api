@@ -1274,6 +1274,30 @@ export function isOnCooldown(platform: string, modelId: string, keyId: number): 
   return true;
 }
 
+/**
+ * Expiry of ONE active cooldown, or null when it is not benched. isOnCooldown is
+ * still the routing gate; this exists so the exhaustion body can report the
+ * soonest reset among the candidates that actually blocked THIS request instead
+ * of a global MIN across every platform.
+ */
+export function getCooldownExpiry(platform: string, modelId: string, keyId: number, now = Date.now()): number | null {
+  const persisted = persistedCooldownExpiry(platform, modelId, keyId);
+  if (persisted !== undefined && persisted !== null) {
+    if (now > persisted) {
+      cooldowns.delete(`${platform}:${modelId}:${keyId}:cooldown`);
+      clearPersistedCooldown(platform, modelId, keyId);
+      return null;
+    }
+    return persisted;
+  }
+  const expiry = cooldowns.get(`${platform}:${modelId}:${keyId}:cooldown`);
+  if (expiry == null || now > expiry) {
+    if (expiry != null) cooldowns.delete(`${platform}:${modelId}:${keyId}:cooldown`);
+    return null;
+  }
+  return expiry;
+}
+
 export interface ActiveCooldown {
   platform: string;
   modelId: string;
