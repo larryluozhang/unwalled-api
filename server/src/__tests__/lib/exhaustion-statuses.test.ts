@@ -25,6 +25,7 @@ import {
 } from '../../lib/fallback-loop.js';
 import { isContextTooLargeError, isModelNotFoundError, isRetryableError, isUpstreamNoChannelError, modelRetirementSignal } from '../../lib/error-classify.js';
 import { setCooldown } from '../../services/ratelimit.js';
+import { zeroAttemptCooldownWaitMs, getZeroAttemptCooldownWaitMs } from '../../lib/fallback-loop.js';
 import type { RouteResult } from '../../services/router.js';
 
 let keySeq = 96_000;
@@ -310,6 +311,27 @@ describe('routingExhaustionBody (router gave up before any upstream was tried)',
     expect(body.code).toBe('rate_limit_exceeded');
   });
 
+  it('a cooldown mixed with a this-request provider skip still carries retryAtMs (never a bare 429)', () => {
+    // The auto:kimi shape: route 963 failed with a socket error (platform
+    // ruled out), route 1507 was already benched on a heuristic cooldown, and
+    // the remaining rows are keyless. Before this, the mixed 'other' line made
+    // routingExhaustionBody drop retryAtMs -> a bare 429 with no Retry-After.
+    const resetAtMs = Date.now() + 90_000;
+    const body = routingExhaustionBody({
+      message: 'All models exhausted: 2 routes checked.',
+      status: 429,
+      diagnostics: [
+        'custom/deepseek-v4.1-flash-1017: provider ruled out earlier this request',
+        'custom/deepseek-v4.1-flash-1214: 1 key(s) — cooldown:1',
+        '2 model(s) skipped: no enabled+healthy key for platform (modelscope, radeon)',
+      ],
+      soonestResetMs: resetAtMs,
+    });
+    expect(body.status).toBe(429);
+    expect(body.code).toBe('rate_limit_exceeded');
+    expect(body.retryAtMs).toBe(resetAtMs);
+  });
+
   it('custom-key-mismatch alongside cooldown on the same line → 429 (not 503 no_providers_configured)', () => {
     const body = routingExhaustionBody({
       message: 'All models exhausted: 1 route checked (1 rate-limited or on cooldown).',
@@ -473,6 +495,86 @@ describe('runFallbackLoop renders honest exhaustion bodies', () => {
     expect(lastError).toBeNull();
     expect(exhaustion.status).toBe(503);
     expect(exhaustion.code).toBe('no_providers_configured');
+  });
+
+  it('waits out a near heuristic cooldown once, then retries and routes successfully', async () => {
+    let cooldownSet = false;
+    const dispatch = vi.fn(async () => 'done');
+    const route = vi.fn(() => {
+      if (!cooldownSet) {
+        cooldownSet = true;
+        throw Object.assign(new Error('All models exhausted: 1 route checked (1 rate-limited or on cooldown).'), {
+          status: 429,
+          diagnostics: ['custom/deepseek-v4.1-flash-1214: 1 key(s) — cooldown:1'],
+          soonestResetMs: Date.now() + 15,
+        });
+      }
+      return fakeRoute();
+    });
+
+    await runFallbackLoop(hooksSkeleton({ maxRetries: 3, route, dispatch }));
+
+    expect(route).toHaveBeenCalledTimes(2);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not sleep when the soonest reset is beyond the wait cap; renders 429 with retryAtMs', async () => {
+    const onRoutingExhausted = vi.fn();
+    const resetAtMs = Date.now() + 5 * 60_000;
+    await runFallbackLoop(hooksSkeleton({
+      maxRetries: 3,
+      route: () => {
+        throw Object.assign(new Error('All models exhausted: 1 route checked (1 rate-limited or on cooldown).'), {
+          status: 429,
+          diagnostics: ['custom/deepseek-v4.1-flash-1214: 1 key(s) — cooldown:1'],
+          soonestResetMs: resetAtMs,
+        });
+      },
+      onRoutingExhausted,
+    }));
+
+    expect(onRoutingExhausted).toHaveBeenCalledTimes(1);
+    const [, , exhaustion] = onRoutingExhausted.mock.calls[0];
+    expect(exhaustion.status).toBe(429);
+    expect(exhaustion.retryAtMs).toBe(resetAtMs);
+  });
+});
+
+describe('zeroAttemptCooldownWaitMs', () => {
+  it('only treats a pure time-bound pool as waitable', () => {
+    const before = Date.now();
+    setCooldown('fake', 'waitshape', ++keySeq, 10_000);
+    const timeBound = { diagnostics: ['fake/waitshape: 1 key(s) — cooldown:1'] };
+    expect(zeroAttemptCooldownWaitMs(timeBound, 15_000, before)).toBeGreaterThan(0);
+    expect(zeroAttemptCooldownWaitMs({ diagnostics: ['fake/waitshape: no vision support'] }, 15_000, before)).toBe(0);
+    // A this-request skip (a sibling relay ruled out for THIS request) does not
+    // block waiting: once the cooldown lapses the skipped endpoint is a fresh
+    // candidate again on the next request, and the pool may still recover.
+    expect(zeroAttemptCooldownWaitMs({
+      diagnostics: [
+        'fake/waitshape: 1 key(s) — cooldown:1',
+        'fake/other: provider ruled out earlier this request',
+      ],
+    }, 15_000, before)).toBeGreaterThan(0);
+  });
+
+  it('respects the remaining retry budget and the wait cap', () => {
+    const now = Date.now();
+    setCooldown('fake', 'waitbudget', ++keySeq, 10_000);
+    const routeErr = { diagnostics: ['fake/waitbudget: 1 key(s) — cooldown:1'] };
+    expect(zeroAttemptCooldownWaitMs(routeErr, 15_000, now, 1_000)).toBe(0);
+    expect(zeroAttemptCooldownWaitMs(routeErr, 5_000, now)).toBe(0);
+  });
+
+  it('honors FALLBACK_COOLDOWN_WAIT_MS and 0 disables the wait', () => {
+    const original = process.env.FALLBACK_COOLDOWN_WAIT_MS;
+    try {
+      process.env.FALLBACK_COOLDOWN_WAIT_MS = '0';
+      expect(getZeroAttemptCooldownWaitMs()).toBe(0);
+    } finally {
+      if (original === undefined) delete process.env.FALLBACK_COOLDOWN_WAIT_MS;
+      else process.env.FALLBACK_COOLDOWN_WAIT_MS = original;
+    }
   });
 });
 

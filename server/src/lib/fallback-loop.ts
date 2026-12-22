@@ -92,6 +92,67 @@ export function sameRouteTransientBaseMs(): number {
 }
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+// ── Zero-attempt cooldown wait ────────────────────────────────────────────────
+// When EVERY candidate is benched on a heuristic cooldown, routeRequest throws
+// before any upstream is tried. Returning that bare 429 ends the whole client
+// turn: agent clients (Kimi Code) do not retry "All models exhausted", they mark
+// the turn failed. A heuristic bench is our own guess and a transient 429 is
+// commonly 90s, so waiting out the soonest reset ONCE — bounded well inside the
+// request's wall-clock budget — absorbs the blip like a direct connection would.
+//
+// The wait is strictly best-effort: a long bench (escalated/daily), a spent
+// budget, a disconnected client, or an authoritative/credit/tier bench (which
+// says waiting will not help) all fall straight through to the 429 with
+// Retry-After. Tunable via FALLBACK_COOLDOWN_WAIT_MS (0 disables).
+export const DEFAULT_ZERO_ATTEMPT_COOLDOWN_WAIT_MS = 15_000;
+const ZERO_ATTEMPT_WAIT_SLACK_MS = 250;
+
+export function getZeroAttemptCooldownWaitMs(): number {
+  const raw = process.env.FALLBACK_COOLDOWN_WAIT_MS;
+  if (raw !== undefined && raw.trim() !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return DEFAULT_ZERO_ATTEMPT_COOLDOWN_WAIT_MS;
+}
+
+/**
+ * Whether a zero-attempt routing exhaustion is worth waiting out: at least one
+ * candidate is time-bound merely by OUR heuristic cooldown, none is blocked by
+ * a provider-stated fact (authoritative/credit/tier - waiting would not help),
+ * and the soonest reset is within the allowed wait window.
+ */
+export function zeroAttemptCooldownWaitMs(routeErr: any, maxWaitMs: number, now = Date.now(), retryBudgetLeftMs = Number.POSITIVE_INFINITY): number {
+  if (maxWaitMs <= 0) return 0;
+  // Never let the wait consume the failover budget: keep at least one dispatch
+  // interval after it, so the retry can actually run. A spent budget falls
+  // through to the honest 429 with Retry-After instead of sleeping pointlessly.
+  const allowedWaitMs = Math.min(maxWaitMs, retryBudgetLeftMs - ZERO_ATTEMPT_WAIT_SLACK_MS);
+  if (allowedWaitMs <= 0) return 0;
+  const diag: string[] = Array.isArray(routeErr?.diagnostics) ? routeErr.diagnostics : [];
+  if (diag.length === 0) return 0;
+  // Every candidate must be blocked only by time or by a this-request skip
+  // (custom endpoint failover), and at least one by a cooldown. A config gap or
+  // a capability/context rejection would fail identically after the wait.
+  const classes = diag.map(classifyRoutingDiagLine);
+  if (!classes.includes('time_bound')) return 0;
+  if (!classes.every(c => c === 'time_bound' || c === 'skipped')) return 0;
+  // A 401/402/403 bench is provider-stated or credit/tier: the route will still
+  // be benched when the timer fires, so a sleep only adds latency. Key/config
+  // diagnostics also mean the pool cannot recover by waiting at all.
+  if (diag.some(line => /unauthori|decrypt-error|no usable key|no enabled\+healthy key|no-resolved-provider|custom-key-mismatch/i.test(line))) return 0;
+  // The router's per-request soonest is exact; fall back to the global MIN only
+  // for legacy throwers (tests, older call sites) that never attached one.
+  const soonest = typeof routeErr?.soonestResetMs === 'number'
+    ? routeErr.soonestResetMs
+    : getSoonestCooldownExpiry(now);
+  if (soonest == null) return 0;
+  const remaining = soonest - now;
+  if (remaining <= 0) return 1; // lapsed between throw and check: retry at once
+  if (remaining > allowedWaitMs) return 0;
+  return remaining + ZERO_ATTEMPT_WAIT_SLACK_MS;
+}
+
 // ── Model-level failure benching ─────────────────────────────────────────────
 // A model that keeps failing upstream (401/429/5xx/empty-stream/timeout) must
 // not keep being picked by auto-routing: every dead-end attempt wastes seconds
@@ -182,8 +243,10 @@ export function getFallbackTimeBudgetMs(): number {
 // Mutable per-request skip state threaded through the loop and mutated by
 // recordRetryableFailure / recordAuthFailure. skipKeys entries are
 // "platform:modelId:keyId"; skipModels holds model_db_ids ruled out for the
-// rest of this request; skipPlatforms holds platforms ruled out wholesale
+// rest of this request; skipPlatforms holds providers ruled out wholesale
 // (#788) — every model and every key of them — for the rest of this request.
+// For `custom`, the entry is `custom@<endpoint_scope>`: relays are separate
+// providers behind one shared platform name (#651).
 // All three are request-scoped only: nothing here outlives the response, so a
 // provider that blipped once is a fresh candidate on the very next request.
 export interface FallbackState {
@@ -361,7 +424,14 @@ export function recordRetryableFailure(route: RouteResult, err: any, state: Fall
   // single-key path, and the per-key cooldown below is still the only thing
   // that outlives the request.
   if (isProviderLevelError(err)) {
-    state.skipPlatforms.add(route.platform);
+    // A catalog platform is one provider, so a provider-level failure rules out
+    // all of it. `custom` is NOT one provider: every relay is its own endpoint
+    // (models.endpoint_scope, #651), all sharing platform = 'custom'. Skipping
+    // the bare platform here used to strand a healthy sibling relay when relay A
+    // timed out — e.g. auto:kimi's two Qiniu endpoints both live on `custom`.
+    state.skipPlatforms.add(route.platform === 'custom' && route.endpointScope
+      ? `${route.platform}@${route.endpointScope}`
+      : route.platform);
   }
   if (consumeSkipBenchExemption(route, err)) return true;
   // A 400/422 is a request/model compatibility failure, not evidence that the
@@ -888,7 +958,11 @@ export function exhaustedRetryError(lastError: any, maxRetries?: number, ctx?: E
 //     expiry as retryAtMs.
 //   - anything else (capability filters like vision/tools, mixed reasons) →
 //     the router's status (429) with a generic routing_exhausted code.
-type RoutingDiagClass = 'config' | 'too_large' | 'time_bound' | 'other';
+// `skipped` is a this-request exclusion (e.g. #788 platform failover), not a
+// property of the pool: it neither blocks recovery by itself nor proves one.
+// The 429 rendering may keep a cooldown's retryAtMs alongside it, but a
+// capability filter ('other') still wins because waiting cannot fix that.
+type RoutingDiagClass = 'config' | 'too_large' | 'time_bound' | 'skipped' | 'other';
 
 function classifyRoutingDiagLine(line: string): RoutingDiagClass {
   const l = line.toLowerCase();
@@ -899,6 +973,7 @@ function classifyRoutingDiagLine(line: string): RoutingDiagClass {
   // "custom-key-mismatch:5, cooldown:1" still has a configured key that will
   // recover once the cooldown expires, so it must map to 429 rather than 503.
   if (/cooldown|rpm|rpd|tpm|tpd|provider-daily-cap|provider-minute-cap|provider-daily-token-cap|key-concurrency/.test(l)) return 'time_bound';
+  if (/ruled out earlier this request/.test(l)) return 'skipped';
   if (/no provider registered|no enabled\+healthy key|no usable key|decrypt-error|no-resolved-provider|custom-key-mismatch/.test(l)) return 'config';
   return 'other';
 }
@@ -931,8 +1006,17 @@ export function routingExhaustionBody(routeErr: any): ExhaustionBody {
     };
   }
 
-  if (classes.some(c => c === 'time_bound') && classes.every(c => c !== 'other')) {
-    const retryAtMs = getSoonestCooldownExpiry() ?? undefined;
+  // Any time-bound candidate means SOMETHING in the pool recovers by itself,
+  // even when a sibling is "unavailable" for a non-time reason this request
+  // (e.g. a provider-level failure already ruled that platform out). Dropping
+  // the retry hint in that mix is what turned a mixed pool into a bare 429 with
+  // no Retry-After — clients that only back off on a retry hint then treat the
+  // whole turn as failed. Keep the honest retry time whenever one exists.
+  if (classes.some(c => c === 'time_bound') && classes.every(c => c !== 'too_large' && c !== 'other')) {
+    // Prefer the router's per-request soonest reset: getSoonestCooldownExpiry()
+    // is a global MIN across every platform, so an unrelated benched key could
+    // otherwise advertise a retry time for a pool this request never used.
+    const retryAtMs = routeErr?.soonestResetMs ?? getSoonestCooldownExpiry() ?? undefined;
     return {
       kind: 'rate_limit',
       status: 429,
@@ -1165,6 +1249,19 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
     try {
       route = hooks.route(attempt);
     } catch (routeErr) {
+      // All candidates merely benched on OUR heuristic cooldown: absorb the
+      // blip inside this request instead of returning a bare 429 that makes an
+      // agent client abandon the turn. Bounded, once, and only when the soonest
+      // reset is near; every other case still renders the honest 429 below.
+      if (!lastError && attempt + 1 < maxRetries && !(hooks.clientGone?.() ?? false)) {
+        const retryBudgetLeftMs = budgetMs > 0 ? budgetMs - (Date.now() - startedAt) : Number.POSITIVE_INFINITY;
+        const waitMs = zeroAttemptCooldownWaitMs(routeErr, getZeroAttemptCooldownWaitMs(), Date.now(), retryBudgetLeftMs);
+        if (waitMs > 0) {
+          console.log(`[FallbackLoop] every candidate is on cooldown — waiting ${waitMs}ms for the soonest reset, then retrying once`);
+          await sleep(waitMs);
+          continue;
+        }
+      }
       const exhaustion = lastError
         ? exhaustedRetryError(lastError, undefined, { attempts })
         : routingExhaustionBody(routeErr);

@@ -241,6 +241,8 @@ interface FallbackHooks {
 - All config (no key, no provider) → 503 `no_providers_configured`
 - All too_large (+ config) → 413 `context_length_exceeded`
 - Some time_bound, rest config/too_large → 429 with `retryAtMs`
+- A cooldown with this-request skips can keep `retryAtMs`; a capability filter still wins
+- Every candidate blocked only by a heuristic cooldown → wait up to 15s (`FALLBACK_COOLDOWN_WAIT_MS`) for the soonest reset, then retry once
 - Else → 429 `routing_exhausted`
 
 ---

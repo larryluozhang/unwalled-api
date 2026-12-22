@@ -13,6 +13,7 @@ import {
   acquireLease,
   releaseLease,
   getSoonestCooldownExpiry,
+  getCooldownExpiry,
   modelWindowUsedFraction,
 } from './ratelimit.js';
 import {
@@ -52,10 +53,16 @@ class RouteError extends Error {
   // synchronous "all exhausted" throw, where NO upstream was tried and nothing
   // else logs WHY the pool was empty (issue _1: opaque routing_error 429).
   diagnostics?: string[];
-  constructor(message: string, status: number, diagnostics?: string[]) {
+  // Soonest reset among the cooldowns that actually blocked THIS request's
+  // candidates. The global getSoonestCooldownExpiry() is a MIN across every
+  // platform, so an unrelated benched key would otherwise advertise a retry
+  // time for a pool this request never used.
+  soonestResetMs?: number | null;
+  constructor(message: string, status: number, diagnostics?: string[], soonestResetMs?: number | null) {
     super(message);
     this.status = status;
     this.diagnostics = diagnostics;
+    this.soonestResetMs = soonestResetMs;
   }
 }
 
@@ -1576,7 +1583,7 @@ function orderKeysByRemainingQuota(entry: ChainRow, ordered: KeyRow[]): KeyRow[]
  * Request-level filters (vision/tools/context window) stay in the caller; this
  * only does key selection + accounting pre-checks.
  */
-function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: Set<string>, diag?: string[], keySelectionOverride?: KeySelectionStrategy | null, affinity?: { context: AffinityContext; messages: ChatMessage[]; tools?: unknown }): RouteResult | null {
+function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: Set<string>, diag?: string[], keySelectionOverride?: KeySelectionStrategy | null, affinity?: { context: AffinityContext; messages: ChatMessage[]; tools?: unknown }, cooldownSink?: number[]): RouteResult | null {
   const db = getDb();
   const label = `${entry.platform}/${entry.model_id}`;
 
@@ -1675,6 +1682,11 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
     }
   }
 
+  // Soonest reset among THIS model's keys that were gated only by a cooldown.
+  // selectKeyForModel only needs to report it when every key is blocked (the
+  // caller falls through anyway), so the walk records the minimum and hands it
+  // back through the diagnostic sink below.
+  let modelSoonestResetMs: number | null = null;
   for (let attempt = 0; attempt < candidateKeys.length; attempt++) {
     const key = candidateRanked ? candidateRanked[attempt] : candidateKeys[idx % candidateKeys.length];
     idx++;
@@ -1682,7 +1694,14 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
     const skipId = `${entry.platform}:${entry.model_id}:${key.id}`;
     if (skipKeys?.has(skipId)) { note('already-failed-this-request'); continue; }
 
-    if (isOnCooldown(entry.platform, entry.model_id, key.id)) { note('cooldown'); continue; }
+    if (isOnCooldown(entry.platform, entry.model_id, key.id)) {
+      note('cooldown');
+      const expiry = getCooldownExpiry(entry.platform, entry.model_id, key.id);
+      if (expiry != null && (modelSoonestResetMs == null || expiry < modelSoonestResetMs)) {
+        modelSoonestResetMs = expiry;
+      }
+      continue;
+    }
     if (!canUseProvider(entry.platform, key.id)) { note('provider-daily-cap'); continue; }
     // Account-wide per-minute budget, checked before the per-model gates: a model
     // with a NULL rpm_limit would otherwise sail past them and spend a budget its
@@ -1742,6 +1761,10 @@ function selectKeyForModel(entry: ChainRow, estimatedTokens: number, skipKeys?: 
   roundRobinIndex.set(rrKey, idx);
   const summary = Object.entries(skipTally).map(([r, n]) => `${r}:${n}`).join(', ') || 'no usable key';
   diag?.push(`${label}: ${candidateKeys.length} key(s) — ${summary}`);
+  if (modelSoonestResetMs != null) {
+    // A separate channel avoids changing every diagnostic string's shape.
+    cooldownSink?.push(modelSoonestResetMs);
+  }
   return null;
 }
 
@@ -2308,6 +2331,10 @@ export function routeRequest(
   // through with no route — the only record of WHY the pool was empty on the
   // synchronous "all exhausted" path (nothing downstream logs it). See issue _1.
   const diag: string[] = [];
+  // Expiry times of the cooldowns that actually blocked this request's
+  // candidates. The exhaustion body reports the soonest of them (instead of a
+  // global MIN across unrelated platforms) as retryAtMs / Retry-After.
+  const cooldownResets: number[] = [];
 
   // Margin as a SOFT preference (#956 review): /v1/models advertises the raw
   // window, so clients legitimately pack requests right up to it — excluding
@@ -2336,7 +2363,17 @@ export function routeRequest(
     // PROVIDER, so its other keys and its other models would fail the same way.
     // Skipping the platform moves failover to the next provider instead of
     // burning one hop per key. Request-scoped; nothing is benched by this.
-    if (skipPlatforms?.has(entry.platform)) { diag.push(`${label}: provider ruled out earlier this request`); continue; }
+    // `custom` is a shared platform name for many independent relays (#651),
+    // so the fallback loop records custom skips endpoint-qualified. A bare
+    // 'custom' entry still skips every relay for callers/tests that mean the
+    // whole platform. One relay's socket death must not strand its sibling.
+    const providerSkipKey = entry.platform === 'custom' && entry.endpoint_scope
+      ? `${entry.platform}@${entry.endpoint_scope}`
+      : entry.platform;
+    if (skipPlatforms?.has(providerSkipKey) || (entry.platform === 'custom' && skipPlatforms?.has(entry.platform))) {
+      diag.push(`${label}: provider ruled out earlier this request`);
+      continue;
+    }
 
     // Vision requests skip text-only models — including a sticky/preferred one,
     // which is correct: don't pin an image turn to a model that can't see it.
@@ -2391,7 +2428,7 @@ export function routeRequest(
     // first usable key's RouteResult, or null when the model has no key that
     // can serve right now — in which case we fall through to the next model in
     // the sorted chain for THIS request (no explicit penalty needed).
-    const route = selectKeyForModel(entry, estimatedTokens, skipKeys, diag, effectiveKeySelection, options.cacheAffinity);
+    const route = selectKeyForModel(entry, estimatedTokens, skipKeys, diag, effectiveKeySelection, options.cacheAffinity, cooldownResets);
     if (route) return route;
   }
 
@@ -2401,6 +2438,7 @@ export function routeRequest(
     summarizeExhaustion(diag, getSoonestCooldownExpiry(), Date.now(), keylessSkipped),
     429,
     keylessLine ? [...diag, keylessLine] : diag,
+    cooldownResets.length > 0 ? Math.min(...cooldownResets) : null,
   );
 }
 
