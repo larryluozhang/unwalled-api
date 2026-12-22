@@ -109,10 +109,6 @@ export function isRetryableError(err: any): boolean {
     // call right — the thrower marks the model skipped for this request, since
     // a sibling key would misbehave identically.
     || msg.includes('invalid tool arguments')
-    // Tool-schema-filter fail-open recovery: the gateway shrank the tools
-    // array and the model still called a dropped tool — retry with the FULL
-    // list, not a benching signal about the provider's health.
-    || msg.includes('restoring full tool set')
     // A transport failure undici buried in `err.cause` rather than the
     // top-level message (see isTransportError). Purely additive: every rule
     // above is unchanged, and this is a second, structured signal for the

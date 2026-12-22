@@ -22,8 +22,8 @@ Once settings have been saved in the dashboard, the stored setting takes precede
 | --- | --- |
 | `off` | No request rewriting. This is a master switch; a request header cannot enable it. |
 | `lossless` | Repeated-block deduplication, whitespace hygiene, and reversible homogeneous-JSON table encoding. |
-| `standard` | Lossless engines plus command-aware tool-output filtering and stale file-read supersession. |
-| `aggressive` | Standard engines plus older-turn condensation, lexical relevance filtering, and an optional hard token target. |
+| `standard` | Lossless engines plus command-aware tool-output filtering, stale file-read supersession, and optional tool-definition (schema) filtering (off by default). |
+| `aggressive` | Standard engines plus older-turn condensation, lexical relevance filtering, an optional hard token target, and tool-definition (schema) filtering (off by default). |
 
 The dashboard also controls each engine independently, the estimated-token auto-trigger, target size, stable-prefix freezing, and whether repository-local filters are trusted.
 

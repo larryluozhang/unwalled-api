@@ -15,7 +15,7 @@ import { contentToString, messageHasImage, normalizeOutboundContent, sanitizeRes
 import { resolveTaskType } from '../lib/task-type.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
-import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled, droppedToolError } from '../lib/tool-validate.js';
+import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import { getContextHandoffMode, recordIncomingMessages, maybeInjectContextHandoff, recordSuccessfulModel, hasPriorModel, HANDOFF_MAX_TOKENS } from '../services/context-handoff.js';
@@ -1759,10 +1759,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     droppedToolNames = new Set(compressionResult.stats?.toolSchema?.dropped ?? []);
     tools = compressionResult.tools;
   }
-  // Request-scoped flag: the loop sets this once the model has been shown the
-  // filtered list and still reached for a dropped tool, so the NEXT attempt
-  // restores the full list (one retry, bounded).
-  let restoreFullTools = false;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   // Server-enforced system prompt (#411): injected AFTER compression so it is
@@ -2617,24 +2613,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           // past the point of no return — the catch below would have to tear
           // the SSE stream down with a `stream_error`, which is strictly worse
           // for the client than forwarding a tool call the schema dislikes.
-          // Fail-open recovery (P2 tool-schema filtering) for the stream
-          // path: if the model called a dropped tool BEFORE the stream headers
-          // were committed, restore the FULL tool list and retry. Once headers
-          // are sent the retry is impossible — the client's SSE sequence is
-          // already on the wire — so a post-commit dropped-tool call is passed
-          // through unchanged (the client owns that tool's definition anyway).
-          if (droppedToolNames && !restoreFullTools && !headerSent) {
-            const calledNames = completedCalls
-              .map(c => c.function.name)
-              .filter((name): name is string => Boolean(name));
-            if (droppedToolCalled(droppedToolNames, calledNames.map(name => ({ function: { name } })))) {
-              restoreFullTools = true;
-              if (fullTools) tools = fullTools;
-              console.log(`[Proxy/stream] model called a dropped tool under filtered schema — restoring full tool set (1 retry)`);
-              throw droppedToolError(route.displayName, calledNames.find(n => droppedToolNames.has(n)) ?? '');
-            }
-          }
-
           // Off-by-default or not, this check must never turn a served answer
           // into a broken one.
           if (isToolArgumentValidationEnabled() && !headerSent && completedCalls.length > 0) {
@@ -2836,11 +2814,36 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           throw streamErr;
         }
       } else {
-        const result = await route.provider.chatCompletion(
+        // Tool-schema filtering (P2) can shrink `tools`; if the model then calls
+        // a tool we dropped, fail open by re-dispatching ONCE with the client's
+        // full list. Done inline (same route, same key, no fallback bookkeeping)
+        // precisely because the model is healthy — this must never bench the
+        // provider or rule the model out for the request.
+        let result = await route.provider.chatCompletion(
           route.apiKey, outboundMessages, route.modelId,
           { temperature, max_tokens, top_p, stop, tools, tool_choice, parallel_tool_calls, ...samplingParams, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]) },
           quotaContextForRoute(route, 'chat/completions'),
         );
+        if (droppedToolNames && fullTools) {
+          const calledNames = (result.choices?.[0]?.message?.tool_calls ?? [])
+            .map(tc => tc.function?.name)
+            .filter((name): name is string => Boolean(name))
+            .map(name => ({ function: { name } }));
+          if (droppedToolCalled(droppedToolNames, calledNames)) {
+            console.log(`[Proxy] model called a dropped tool under filtered schema on ${route.displayName} — re-dispatching once with the full tool set`);
+            try {
+              result = await route.provider.chatCompletion(
+                route.apiKey, outboundMessages, route.modelId,
+                { temperature, max_tokens, top_p, stop, tools: fullTools, tool_choice, parallel_tool_calls, ...samplingParams, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]) },
+                quotaContextForRoute(route, 'chat/completions'),
+              );
+            } catch {
+              // Recovery failed: fall through with the filtered response rather
+              // than turning a servable turn into an error. The client owns the
+              // dropped tool's definition, so the original call still works.
+            }
+          }
+        }
 
         // Raw upstream-reported model, captured BEFORE the contract overwrite
         // below destroys it — the only evidence when a provider silently
@@ -2932,27 +2935,6 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
           }
           if (enforced.healed && respMsg) {
             respMsg.content = enforced.content;
-          }
-        }
-
-        // Fail-open recovery (P2 tool-schema filtering): when the gateway
-        // shrank the tools array and the model still called a dropped tool,
-        // the filtered view was insufficient. Restore the FULL tool list and
-        // retry ONCE. Only in the non-stream path — a stream that already
-        // committed headers cannot silently swap tools, so it lets the call
-        // through (the client still owns that tool's definition).
-        if (droppedToolNames && !restoreFullTools) {
-          const calledNames = (respMsg?.tool_calls ?? [])
-            .map(tc => tc.function?.name)
-            .filter((name): name is string => Boolean(name));
-          if (droppedToolCalled(droppedToolNames, calledNames.map(name => ({ function: { name } })))) {
-            restoreFullTools = true;
-            if (fullTools) tools = fullTools;
-            console.log(`[Proxy] model called a dropped tool under filtered schema — restoring full tool set (1 retry)`);
-            // Throwing here is pre-write, so the loop retries the same
-            // request. skipModelForRequest rules the (model,key) out for this
-            // request only; the same-route transient retry re-dispatches it.
-            throw droppedToolError(route.displayName, calledNames.find(n => droppedToolNames.has(n)) ?? '');
           }
         }
 

@@ -14,9 +14,9 @@ import type { ToolSchemaFilter } from '../types.js';
 // relevant to the CURRENT turn are worth paying for. This filter keeps a
 // deterministic, relevance-ranked subset and lets the rest fall out — but it is
 // strictly fail-open: if the client would still have called a dropped tool, the
-// proxy's post-response guard (pipeline.ts) detects the call and re-sends the
-// full tool list on a single retry. See `applyToolSchemaFilter` /
-// `isDroppedToolCall` in this module and the pipeline's retry hook.
+// proxy detects the call (pipeline.ts `droppedToolCalled`) and re-sends the full
+// tool list on a single retry. See `applyToolSchemaFilter` in this module and
+// the surfaces' fail-open recovery in routes/proxy.ts.
 //
 // Design constraints (from the contract):
 //  - PURE local determinism — no external model calls, no network.
@@ -87,9 +87,9 @@ function toolKeywords(tool: ChatToolDefinition): Set<string> {
 /** Build the relevance query from the trailing turns of the conversation:
  * the last user message plus any assistant tool-call intent. Bounded so a huge
  * history does not drown the current-turn signal. */
-function queryKeywords(messages: ChatMessage[]): Set<string> {
+function queryKeywords(messages: ChatMessage[], recentTurns: number = TOOL_SCHEMA_RECENT_TURNS): Set<string> {
   const out = new Set<string>();
-  const start = Math.max(0, messages.length - TOOL_SCHEMA_RECENT_TURNS);
+  const start = Math.max(0, messages.length - recentTurns);
   for (let index = messages.length - 1; index >= start; index -= 1) {
     const message = messages[index];
     const content = textContent(message);
@@ -103,9 +103,9 @@ function queryKeywords(messages: ChatMessage[]): Set<string> {
 
 /** Tool names the client already invoked in the retained window — always kept
  * so an in-progress multi-step tool chain is never interrupted. */
-function recentlyCalledTools(messages: ChatMessage[]): Set<string> {
+function recentlyCalledTools(messages: ChatMessage[], recentTurns: number = TOOL_SCHEMA_RECENT_TURNS): Set<string> {
   const out = new Set<string>();
-  const start = Math.max(0, messages.length - TOOL_SCHEMA_RECENT_TURNS);
+  const start = Math.max(0, messages.length - recentTurns);
   for (let index = start; index < messages.length; index += 1) {
     for (const call of messages[index].tool_calls ?? []) {
       if (call.function?.name) out.add(call.function.name);
@@ -178,8 +178,11 @@ export function applyToolSchemaFilter(
   if (maxTools >= tools.length) {
     return { tools, dropped: [], originalCount: tools.length, keptCount: tools.length, originalChars, keptChars: originalChars };
   }
-  const query = queryKeywords(messages);
-  const pinned = recentlyCalledTools(messages);
+  const recentTurns = typeof opts.keepRecent === 'number' && opts.keepRecent >= 0
+    ? opts.keepRecent
+    : TOOL_SCHEMA_RECENT_TURNS;
+  const query = queryKeywords(messages, recentTurns);
+  const pinned = recentlyCalledTools(messages, recentTurns);
   const ranked = rankTools(tools, query, pinned);
   // Always keep the top `maxTools` by score. Pinned tools (score >= 1000) are
   // guaranteed to be inside the top block because their score dominates.
@@ -222,13 +225,14 @@ const toolSchemaFilter: ToolSchemaFilter = {
     const minTools = typeof config.minTools === 'number' ? config.minTools : TOOL_SCHEMA_MIN_TOOLS;
     const minChars = typeof config.minChars === 'number' ? config.minChars : TOOL_SCHEMA_MIN_CHARS;
     const maxTools = typeof config.maxTools === 'number' ? config.maxTools : 24;
+    const keepRecentTurns = typeof config.keepRecentTurns === 'number' ? config.keepRecentTurns : TOOL_SCHEMA_RECENT_TURNS;
     if (tools.length < minTools) {
       return { tools, details: { discarded: 'under-threshold', reason: 'minTools' } };
     }
     if (serializedChars(tools) < minChars) {
       return { tools, details: { discarded: 'under-threshold', reason: 'minChars' } };
     }
-    const outcome = applyToolSchemaFilter(tools, messages, { maxTools });
+    const outcome = applyToolSchemaFilter(tools, messages, { maxTools, keepRecent: keepRecentTurns });
     if (outcome.keptChars >= outcome.originalChars) {
       // Nothing to gain — decline so the pipeline forwards the original list.
       return { tools, details: { discarded: 'inflation', ...outcome } };
