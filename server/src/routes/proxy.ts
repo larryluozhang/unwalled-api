@@ -39,6 +39,7 @@ import { buildModelListing, type NormalizedModel } from '../services/model-listi
 import { claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader, droppedToolCalled } from '../services/compression/pipeline.js';
 import { messageTokens } from '../services/compression/helpers.js';
+import { resolveCompressionSessionKey } from '../lib/session-key.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 
 export const proxyRouter = Router();
@@ -1738,9 +1739,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     tools,
     cacheControlPrefixLength,
     requestId: requestGroupId,
-    sessionKey: Array.isArray(req.headers['x-session-id'])
-      ? req.headers['x-session-id'][0]
-      : typeof req.headers['x-session-id'] === 'string' ? req.headers['x-session-id'] : undefined,
+    sessionKey: resolveCompressionSessionKey(req, req.body),
   });
   messages = compressionResult.messages;
   // Tool-schema filtering (P2): when the pipeline shrank the tools array, the

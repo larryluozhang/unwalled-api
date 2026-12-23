@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { resolveCompressionSessionKey } from '../lib/session-key.js';
 import type { Request, Response } from 'express';
 import type { ChatMessage, ChatToolDefinition } from '@freellmapi/shared/types.js';
 import { z } from 'zod';
@@ -92,9 +93,7 @@ compressionRouter.post('/preview', (req: Request, res: Response) => {
     requestId: typeof req.headers['x-request-id'] === 'string'
       ? req.headers['x-request-id']
       : Array.isArray(req.headers['x-request-id']) ? req.headers['x-request-id'][0] : undefined,
-    sessionKey: typeof req.headers['x-session-id'] === 'string'
-      ? req.headers['x-session-id']
-      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
+    sessionKey: resolveCompressionSessionKey(req, req.body),
   });
   res.json({
     mode: result.mode,

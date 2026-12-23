@@ -32,6 +32,7 @@ import type { ReasoningEffort } from '../lib/sampling-params.js';
 import { buildModelListing } from '../services/model-listing.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { messageTokens } from '../services/compression/helpers.js';
+import { resolveCompressionSessionKey } from '../lib/session-key.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
 import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
@@ -525,9 +526,7 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     // lossless rather than risk invalidating upstream prompt-cache semantics.
     cacheControlPrefixLength: messageHasCacheControl ? messages.length : (systemHasCacheControl ? 1 : 0),
     requestId: getRequestGroupId(req),
-    sessionKey: typeof req.headers['x-session-id'] === 'string'
-      ? req.headers['x-session-id']
-      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
+    sessionKey: resolveCompressionSessionKey(req, body),
   });
   messages = compressionResult.messages;
   // Tool-schema filtering (P2): adopt the shrunken tools list when present.

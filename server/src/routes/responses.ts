@@ -40,6 +40,7 @@ import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { messageTokens } from '../services/compression/helpers.js';
+import { resolveCompressionSessionKey } from '../lib/session-key.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
 import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
 
@@ -649,9 +650,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
     tools,
     cacheControlPrefixLength: hasCacheControl ? messages.length : 0,
     requestId: requestGroupId,
-    sessionKey: typeof req.headers['x-session-id'] === 'string'
-      ? req.headers['x-session-id']
-      : Array.isArray(req.headers['x-session-id']) ? req.headers['x-session-id'][0] : undefined,
+    sessionKey: resolveCompressionSessionKey(req, reqData),
   });
   messages = compressionResult.messages;
   // Tool-schema filtering (P2): the wire body (toolSchemas / tool_choice above)
