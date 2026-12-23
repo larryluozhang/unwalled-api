@@ -38,6 +38,7 @@ import type { AffinityContext } from '../services/cache-affinity.js';
 import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
 import { claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader, droppedToolCalled } from '../services/compression/pipeline.js';
+import { messageTokens } from '../services/compression/helpers.js';
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 
 export const proxyRouter = Router();
@@ -1161,7 +1162,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   const stop = providerSafeStop(parsed.data.stop);
   // A profile's enforced prompt goes ahead of the autocomplete system message.
   const messages = prependSystemPrompt(completionPromptToMessages(prompt, suffix), auth.systemPrompt);
-  const estimatedInputTokens = messages.reduce((sum, m) => sum + Math.ceil(contentToString(m.content).length / 4), 0);
+  const estimatedInputTokens = messageTokens(messages, requestedModel);
   // Cap the reserved output so a huge client-set max_tokens doesn't falsely
   // exclude the whole model pool (#470); input is still counted in full. The
   // reserve is passed to the router separately: it is an exact count and must
@@ -1732,6 +1733,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
     }
   });
   const compressionResult = compressRequest(messages, {
+    model: typeof req.body?.model === 'string' ? req.body.model : undefined,
     header: req.headers['x-freellm-compress'],
     tools,
     cacheControlPrefixLength,
@@ -1779,10 +1781,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // Non-streaming requests reconcile against the provider's real `usage` block;
   // streaming does the same when stream_options.include_usage produces a final
   // usage frame, and otherwise falls back to this estimate.
-  const estimatedInputTokens = messages.reduce((sum, m) => {
-    const text = contentToString(m.content);
-    return sum + Math.ceil(text.length / 4);
-  }, 0);
+const estimatedInputTokens = messageTokens(messages, requestedModel);
 
   // Image requests must route to a vision-capable model. Reject up front with a
   // clear message when none is enabled, rather than silently dropping the image

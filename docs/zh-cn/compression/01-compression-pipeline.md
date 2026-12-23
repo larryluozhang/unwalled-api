@@ -41,7 +41,7 @@ off | on | lossless | standard | aggressive
 X-FreeLLM-Compress: standard; saved~=1840
 ```
 
-节省用和路由相同的估算 `chars / 4` 核算，所以头部刻意用 `~=`。
+节省在已映射的模型族上使用本地 BPE 分词，其他模型使用保守 `chars / 4` 回退，所以头部刻意用 `~=`。
 
 ## 自适应压缩
 
@@ -62,7 +62,7 @@ X-FreeLLM-Compress: standard; saved~=1840
 
 受保护跨度包括代码围栏、URL、文件路径、堆栈跟踪、显式约束、错误行、键值对、结构化工具元数据。
 
-重复的稳定系统前缀在第三次出现后冻结。Anthropic `cache_control` 前缀封顶为 lossless 重写。压缩配置计入响应缓存指纹，所以不同压缩等级的请求永不会共享陈旧缓存条目。
+重复的稳定系统前缀在第三次出现后冻结。对带 `x-session-id` 会话键的请求，管线会把（原始消息哈希 → 压缩后消息）配对写入 `compression_message_ledger`，按会话与实际运行模式隔离。下一请求拿客户端发来的**未压缩原始历史**按内容哈希对齐，把匹配上的前缀直接复用上轮压缩结果并冻结对应槽位，不再重跑引擎改写。按内容哈希而非数组下标对齐，即使某条消息被引擎折叠删除也不会错位；一旦遇到不匹配的消息，后续槽位不再冻结。Anthropic `cache_control` 前缀封顶为 lossless 重写。压缩配置计入响应缓存指纹，所以不同压缩等级的请求永不会共享陈旧缓存条目。
 
 ## 工具输出过滤器
 
@@ -156,6 +156,13 @@ prompt 缓存前缀保持字节稳定。
 回答最后一条 user 消息的 assistant `tool_calls` 轮次所对应的工具结果自动属于 live zone。
 现有 `prefixFreeze` 和 `cacheControlPrefixLength` 保护与 `liveZoneOnly` 叠加生效——
 消息必须通过所有三项检查才可被重写。
+
+## 词元核算
+
+压缩管线、硬词元目标和路由估算默认使用本地分词。OpenAI 系模型 ID 会映射到对应的本地 BPE
+encoding（`cl100k_base`、`o200k_base`、`o200k_harmony`、`gpt2`）；其他 Provider 使用保守
+`chars / 4` 本地回退。Anthropic `/v1/messages/count_tokens` 先应用配置的压缩，再用同一核算。
+分词器只做同步本地计算；如果分词器选择失败，压缩仍会使用回退值，不会阻塞或改写请求。
 
 ## 设置、预览与统计 API
 

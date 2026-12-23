@@ -2,11 +2,19 @@
 
 # 压缩域 —— 变更日志
 
+## 2026-12-23 —— 按模型族分词与有损前缀账本（P1 重做到 che）
+
+- **P1** `feat(compression): model-family tokenizer and lossy-aware message ledger` — 已映射模型族使用本地 BPE 分词替代纯 `chars / 4` 估算，未映射模型族回退 `chars / 4`；新增 `compression_message_ledger`，按会话+模式记录「原始消息哈希 → 压缩后消息」配对，下一轮按哈希对齐复用前缀并冻结槽位，不依赖客户端重传压缩文本。基于 `che` 重做（保留 P2 toolschema），剔除旧分支夹带的 `assemble-dist` 脚本。
+
 ## 2026-12-22 —— 工具定义（Schema）筛选（`toolschema`，默认关闭）
 
 - **che.56** `feat(compression): tool-definition schema filtering with fail-open recovery` — 工具数多、Schema 体积大时按当前轮次确定性筛选保留相关工具定义；模型调用被筛工具时自动恢复完整 `tools` 并重发一次；记录客户端兼容性（每轮重发完整列表的 Claude Code / Kimi Code 等透明可用，缓存工具状态者应保持关闭）。
 
 `docs/compression/` 的文档修订历史。最近的在前。
+
+## 2026-12-23 —— 按模型族分词与有损前缀账本（P1 重做到 che）
+
+- **P1** `feat(compression): model-family tokenizer and lossy-aware message ledger` — 已映射模型族使用本地 BPE 分词替代纯 `chars / 4` 估算，未映射模型族回退 `chars / 4`；新增 `compression_message_ledger`，按会话+模式记录「原始消息哈希 → 压缩后消息」配对，下一轮按哈希对齐复用前缀并冻结槽位，不依赖客户端重传压缩文本。基于 `che` 重做（保留 P2 toolschema），剔除旧分支夹带的 `assemble-dist` 脚本。
 
 ## 2026-12-17 —— read-lifecycle 折叠优化（相同重读指针化、变化重读保留关键事实）
 

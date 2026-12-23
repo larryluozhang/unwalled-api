@@ -39,6 +39,7 @@ import { isClientAbortError, newClientAbortError, newHedgeAbortError, newInBandP
 import { dropEmptyOutboundMessages } from '../lib/empty-content.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
+import { messageTokens } from '../services/compression/helpers.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
 import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
 
@@ -643,6 +644,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
       && content.some(block => block && typeof block === 'object' && 'cache_control' in block);
   });
   const compressionResult = compressRequest(messages, {
+    model: reqData.model,
     header: req.headers['x-freellm-compress'],
     tools,
     cacheControlPrefixLength: hasCacheControl ? messages.length : 0,
@@ -668,10 +670,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   // bytes (see lib/image-normalize.ts). Mutates the image blocks in place.
   await normalizeMessageImages(messages);
 
-  const estimatedInputTokens = messages.reduce(
-    (sum, m) => sum + Math.ceil(contentToString(m.content).length / 4),
-    0,
-  );
+const estimatedInputTokens = messageTokens(messages, reqData.model);
 
   // Image requests must route to a vision-capable model (mirrors
   // /chat/completions, proxy.ts). Reject up front with a clear message when

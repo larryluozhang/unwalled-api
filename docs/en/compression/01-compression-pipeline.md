@@ -41,7 +41,7 @@ The header may turn compression off or lower the operator's configured mode, but
 X-FreeLLM-Compress: standard; saved~=1840
 ```
 
-Savings use the same estimated `chars / 4` accounting as routing, so the header deliberately uses `~=`.
+Savings use local BPE tokenization for mapped model families and a conservative fallback for others, so the header deliberately uses `~=`.
 
 ## Adaptive compression
 
@@ -64,7 +64,7 @@ The pipeline is fail-open. Every engine runs independently, and its output is di
 
 Protected spans include code fences, URLs, file paths, stack traces, explicit constraints, error lines, key/value pairs, and structured tool metadata.
 
-Repeated stable system prefixes are frozen after their third appearance. Anthropic `cache_control` prefixes are capped at lossless rewriting. Compression configuration is included in the response-cache fingerprint, so differently compressed requests cannot share a stale cache entry.
+Repeated stable system prefixes are frozen after their third appearance. For requests with an `x-session-id` session key, the pipeline also records (original message hash -> compressed message) pairs in `compression_message_ledger`, keyed by session and resolved mode. The next request aligns its incoming uncompressed history by content hash and reuses the matching compressed prefix verbatim, freezing those slots so they are not rewritten again. Alignment by content hash (rather than slot position) keeps reused results attached to their original message even if an engine removed a message, and alignment stops at the first differing message. Anthropic `cache_control` prefixes are capped at lossless rewriting. Compression configuration is included in the response-cache fingerprint, so differently compressed requests cannot share a stale cache entry.
 
 ## Tool-output filters
 
@@ -187,6 +187,16 @@ Tool results produced by an assistant `tool_calls` turn that answers the last
 user message fall inside the live zone automatically. The existing `prefixFreeze`
 and `cacheControlPrefixLength` protections compose with `liveZoneOnly` — a
 message is rewritten only if it passes all three checks.
+
+## Token accounting
+
+The compression pipeline, hard token budget, and routing estimates use local
+tokenization by default. OpenAI-family model IDs map to the matching local BPE
+encoding (`cl100k_base`, `o200k_base`, `o200k_harmony`, `gpt2`); other providers
+use a conservative `chars / 4` local fallback. Anthropic
+`/v1/messages/count_tokens` uses the same accounting after applying configured
+compression. Tokenizers are synchronous and local; if tokenizer selection fails,
+compression falls back and never blocks the request.
 
 ## Settings, preview, and statistics APIs
 

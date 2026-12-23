@@ -31,6 +31,7 @@ import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '.
 import type { ReasoningEffort } from '../lib/sampling-params.js';
 import { buildModelListing } from '../services/model-listing.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
+import { messageTokens } from '../services/compression/helpers.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { extractCacheUsage } from '../lib/usage-cache.js';
 import { recordCacheAffinitySuccess } from '../services/cache-affinity.js';
@@ -384,8 +385,8 @@ function convertRequest(input: AnthropicRequest): ConvertedRequest {
   };
 }
 
-function estimateTokens(messages: ChatMessage[]): number {
-  return messages.reduce((sum, m) => sum + Math.ceil(contentToString(m.content).length / 4), 0);
+function estimateTokens(messages: ChatMessage[], model?: string | null): number {
+  return messageTokens(messages, model);
 }
 
 // Model resolution (Claude family → auto | pinned catalog model) lives in
@@ -516,6 +517,7 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     Array.isArray(message.content)
     && message.content.some(block => block && typeof block === 'object' && 'cache_control' in block));
   const compressionResult = compressRequest(messages, {
+    model: requestedModel,
     header: req.headers['x-freellm-compress'],
     tools,
     // Claude Code normally marks the system prefix. If a later native message
@@ -532,7 +534,7 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
   if (compressionResult.tools) tools = compressionResult.tools;
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
-  const estimatedInputTokens = estimateTokens(messages);
+  const estimatedInputTokens = estimateTokens(messages, requestedModel);
   const imageCount = messages.reduce((n, m) =>
     n + (Array.isArray(m.content) ? m.content.filter(b => (b as any)?.type === 'image_url').length : 0), 0);
 
@@ -1208,12 +1210,13 @@ anthropicRouter.post('/messages/count_tokens', (req: Request, res: Response) => 
   }
   const { messages, tools } = converted;
   const compressionResult = compressRequest(messages, {
+    model: typeof parsed.data.model === 'string' ? parsed.data.model : undefined,
     header: req.headers['x-freellm-compress'],
     tools,
     recordStats: false,
   });
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
-  res.json({ input_tokens: estimateTokens(compressionResult.messages) });
+  res.json({ input_tokens: estimateTokens(compressionResult.messages, parsed.data.model) });
 });
 
 // Anthropic-compatible GET /v1/models. Content-negotiated: only answers when

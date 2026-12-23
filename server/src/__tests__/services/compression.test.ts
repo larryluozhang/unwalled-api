@@ -30,6 +30,11 @@ import { computeCacheKey } from '../../services/cache.js';
 import { archiveOriginal, retrieveArchived, ARCHIVE_TTL_MS, ARCHIVE_MAX_CHARS, ARCHIVE_THRESHOLD_CHARS } from '../../services/compression/archive.js';
 import * as archiveModule from '../../services/compression/archive.js';
 import { computeLiveZoneStartIndex } from '../../services/compression/live-zone.js';
+import { messageChars, messageTokens } from '../../services/compression/helpers.js';
+import {
+  _clearMessageLedgerForTesting,
+  findFrozenLedgerPrefix,
+} from '../../services/compression/message-ledger.js';
 
 function config(mode: CompressionMode, patch: Partial<CompressionConfig> = {}): CompressionConfig {
   return {
@@ -632,6 +637,105 @@ describe('CCR compression archive', () => {
     const ref1 = archiveOriginal('identical content');
     const ref2 = archiveOriginal('identical content');
     expect(ref1).toBe(ref2);
+  });
+});
+
+describe('compression tokenizer', () => {
+  it('uses exact local token counts for mapped model families', () => {
+    expect(messageTokens([msg('user', 'Hello, world!')], 'openai/gpt-4o')).toBe(4);
+    expect(messageTokens([msg('user', 'Hello, world!')], 'openai/gpt-4')).toBe(4);
+    expect(messageTokens([msg('user', 'a'.repeat(10000))], 'openai/gpt-oss-20b')).toBe(1250);
+    expect(messageTokens([msg('user', 'a'.repeat(10000))])).toBe(2500);
+  });
+
+  it('keeps compression fail-open when model family is unmapped or model omitted', () => {
+    expect(messageTokens([msg('user', 'fallback')], 'deepseek/deepseek-v4')).toBe(2);
+    expect(messageTokens([msg('user', '')], undefined)).toBe(0);
+  });
+});
+
+describe('compression message ledger (lossy-aware)', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    _clearMessageLedgerForTesting();
+    _clearPrefixFreezeForTesting();
+  });
+
+  it('freezes reused compressed prefix on turn 2 after a LOSSY first turn (raw input matches by hash, not by compressed text)', () => {
+    const bigTool = JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ id: i, name: `item_${i}`, status: 'active', value: i * 17 })));
+    const turn1 = [
+      msg('system', 'You are a helper'),
+      { role: 'user', content: 'read file' } as ChatMessage,
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'bash', arguments: '{"command":"git diff"}' } }] } as unknown as ChatMessage,
+      msg('tool', bigTool, { tool_call_id: 'call_1' }),
+      msg('user', 'first question'),
+    ];
+    const r1 = compressRequest(turn1, {
+      config: config('standard', { liveZoneOnly: false, prefixFreeze: true }),
+      recordStats: false,
+      sessionKey: 'ledger-lossy-session',
+      model: 'gpt-4o',
+    });
+    const compressedToolChars = messageChars([r1.messages[3]]);
+    expect(compressedToolChars).toBeLessThan(bigTool.length);
+    expect(String(r1.messages[3].content)).not.toBe(bigTool);
+
+    // Turn 2: client re-sends its RAW uncompressed history + new turn.
+    const turn2 = [...turn1, msg('assistant', 'answer 1'), msg('user', 'second question')];
+    const probe = findFrozenLedgerPrefix(turn2, 'ledger-lossy-session', 'gpt-4o|standard');
+    expect([...probe.frozenIndexes]).toEqual([0, 1, 2, 3, 4]);
+
+    const r2 = compressRequest(turn2, {
+      config: config('standard', { liveZoneOnly: false, prefixFreeze: true }),
+      recordStats: false,
+      sessionKey: 'ledger-lossy-session',
+      model: 'gpt-4o',
+    });
+    // Reused bytes must be byte-identical to turn 1's compressed prefix -> upstream cache prefix preserved.
+    expect(r2.messages.length).toBe(turn2.length);
+    for (let i = 0; i < turn1.length; i += 1) {
+      expect(r2.messages[i]).toEqual(r1.messages[i]);
+    }
+    // Turn 2's own new tail is still compressed / processed (not frozen, and slot alignment unchanged).
+    expect(r2.messages[r2.messages.length - 1].content).toBe('second question');
+  });
+
+  it('scopes ledger entries by mode so lossless records never freeze aggressive compression', () => {
+    const msgs = [msg('system', 'Stable'), msg('user', 'Hello   world\n\n\n\nsecond')];
+    compressRequest(msgs, {
+      config: config('lossless'),
+      recordStats: false,
+      sessionKey: 'mode-scope-session',
+      model: 'gpt-4o',
+    });
+    expect(findFrozenLedgerPrefix(msgs, 'mode-scope-session', 'gpt-4o|lossless').frozenIndexes.size).toBe(2);
+    expect(findFrozenLedgerPrefix(msgs, 'mode-scope-session', 'gpt-4o|standard').frozenIndexes.size).toBe(0);
+  });
+
+  it('does not cross-contaminate slots when a system message was deduplicated away', () => {
+    const dupSys = [msg('system', 'Repeat me'), msg('system', 'Repeat me'), msg('user', 'u1')];
+    const r1 = compressRequest(dupSys, {
+      config: config('lossless', { liveZoneOnly: false }),
+      recordStats: false,
+      sessionKey: 'dedup-alignment-session',
+      model: 'gpt-4o',
+    });
+    // lite removed the duplicate system message -> r1.messages is shorter than source.
+    expect(r1.messages.length).toBe(2);
+    const rows = getDb().prepare('SELECT count(*) AS n FROM compression_message_ledger WHERE session_key = ?')
+      .all('dedup-alignment-session') as Array<{ n: number }>;
+    expect(rows[0].n).toBe(0);
+    expect(findFrozenLedgerPrefix(dupSys, 'dedup-alignment-session', 'gpt-4o|lossless').frozenIndexes.size).toBe(0);
+  });
+
+  it('does not freeze when client rewrites earlier history (hash mismatch stops prefix)', () => {
+    const base = [msg('system', 'One'), msg('user', 'First')];
+    compressRequest(base, { config: config('standard'), recordStats: false, sessionKey: 'rewrite-session', model: 'gpt-4o' });
+    const changed = [msg('system', 'Different'), msg('user', 'First')];
+    expect(findFrozenLedgerPrefix(changed, 'rewrite-session', 'gpt-4o|standard').frozenIndexes.size).toBe(0);
+    // Without sessionKey nothing is frozen.
+    expect(findFrozenLedgerPrefix(base, undefined, 'gpt-4o|standard').frozenIndexes.size).toBe(0);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@freellmapi/shared/types.js';
+import { countTokens } from './tokenizer.js';
 import type { ToolCallOrigin } from './types.js';
 
 export function textContent(message: ChatMessage): string | null {
@@ -16,6 +17,17 @@ export function messageChars(messages: ChatMessage[]): number {
     return sum + message.content.reduce((n, block) => {
       if (typeof block === 'string') return n + block.length;
       return n + (typeof block?.text === 'string' ? block.text.length : 0);
+    }, 0);
+  }, 0);
+}
+
+export function messageTokens(messages: ChatMessage[], model?: string | null): number {
+  return messages.reduce((sum, message) => {
+    if (typeof message.content === 'string') return sum + countTokens(message.content, model);
+    if (!Array.isArray(message.content)) return sum;
+    return sum + message.content.reduce((tokens, block) => {
+      if (typeof block === 'string') return tokens + countTokens(block, model);
+      return tokens + (typeof block?.text === 'string' ? countTokens(block.text, model) : 0);
     }, 0);
   }, 0);
 }

@@ -46,6 +46,7 @@ import * as keyStreamMode from '../migrations/20261214_000001_key_stream_mode.js
 import * as keyAuthBackoff from '../migrations/20261215_000001_key_auth_backoff.js';
 import * as compressionArchive from '../migrations/20261216_000001_compression_archive.js';
 import * as compressionRequestStats from '../migrations/20261216_000002_compression_request_stats.js';
+import * as compressionMessageLedger from '../migrations/20261221_000001_compression_message_ledger.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -104,6 +105,7 @@ export const KEY_STREAM_MODE_FILENAME = '20261214_000001_key_stream_mode.ts';
 export const KEY_AUTH_BACKOFF_FILENAME = '20261215_000001_key_auth_backoff.ts';
 export const COMPRESSION_ARCHIVE_FILENAME = '20261216_000001_compression_archive.ts';
 export const COMPRESSION_REQUEST_STATS_FILENAME = '20261216_000002_compression_request_stats.ts';
+export const COMPRESSION_MESSAGE_LEDGER_FILENAME = '20261221_000001_compression_message_ledger.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -153,4 +155,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: KEY_AUTH_BACKOFF_FILENAME, module: keyAuthBackoff },
   { filename: COMPRESSION_ARCHIVE_FILENAME, module: compressionArchive },
   { filename: COMPRESSION_REQUEST_STATS_FILENAME, module: compressionRequestStats },
+  { filename: COMPRESSION_MESSAGE_LEDGER_FILENAME, module: compressionMessageLedger },
 ];

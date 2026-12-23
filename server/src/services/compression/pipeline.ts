@@ -10,14 +10,15 @@ import {
 import { checkFidelity } from './fidelity-gate.js';
 import {
   buildToolCallOrigins,
-  estimateTokensFromChars,
   messageChars,
+  messageTokens,
   textContent,
 } from './helpers.js';
 import { getRegisteredEngines, getRegisteredToolSchemaFilters } from './registry.js';
 import { recordCompressionStats } from './stats.js';
 import { getDb } from '../../db/index.js';
 import { computeLiveZoneStartIndex } from './live-zone.js';
+import { findFrozenLedgerPrefix, recordMessageLedger } from './message-ledger.js';
 import type {
   CompressRequestOptions,
   CompressionConfig,
@@ -86,8 +87,7 @@ function stablePrefixIndexes(messages: ChatMessage[], enabled: boolean): Set<num
   return frozen;
 }
 
-function emptyStats(chars: number, started: number): CompressionRequestStats {
-  const tokens = estimateTokensFromChars(chars);
+function emptyStats(chars: number, tokens: number, started: number): CompressionRequestStats {
   return {
     originalChars: chars,
     compressedChars: chars,
@@ -262,7 +262,7 @@ export function compressRequest(
   const config = options.config ?? getCompressionConfig();
   const directive = parseCompressionDirective(options.header);
   const originalChars = messageChars(messages);
-  const originalEstimate = estimateTokensFromChars(originalChars);
+  const originalEstimate = messageTokens(messages, options.model);
   let mode = options.previewMode ?? resolveCompressionMode(config, directive);
   const autoTriggered = options.previewMode === undefined
     && mode !== 'off'
@@ -271,7 +271,7 @@ export function compressRequest(
     && originalEstimate >= config.autoTriggerEstTokens;
   if (autoTriggered) mode = 'aggressive';
   if (mode === 'off') {
-    const stats = emptyStats(originalChars, started);
+    const stats = emptyStats(originalChars, originalEstimate, started);
     if (options.recordStats !== false) recordCompressionStats(mode, stats);
     persistRequestStats(options.requestId, options.sessionKey, stats, mode);
     return {
@@ -282,7 +282,10 @@ export function compressRequest(
     };
   }
 
+  const ledgerScope = `${options.model ?? ''}|${mode}`;
+  const ledgerFrozen = findFrozenLedgerPrefix(messages, options.sessionKey, ledgerScope);
   const stableFrozen = stablePrefixIndexes(messages, config.prefixFreeze);
+  for (const index of ledgerFrozen.frozenIndexes) stableFrozen.add(index);
   const cacheFrozen = new Set<number>();
   const cachePrefixLength = Math.max(0, Math.min(messages.length, options.cacheControlPrefixLength ?? 0));
   for (let index = 0; index < cachePrefixLength; index += 1) cacheFrozen.add(index);
@@ -319,6 +322,9 @@ export function compressRequest(
   );
 
   let current = messages;
+  for (const [index, seededMessage] of ledgerFrozen.seeded) {
+    current = current.map((msg, idx) => (idx === index ? seededMessage : msg));
+  }
   const stages: CompressionStageStats[] = [];
   const enginesApplied: string[] = [];
   const discardedByGate: string[] = [];
@@ -327,7 +333,7 @@ export function compressRequest(
     if (!MODE_ENGINES[mode].has(engine.id)) continue;
     // Adaptive requests stop as soon as the requested ceiling is met. Manual
     // modes without a target still run their complete engine set.
-    if (targetTokens && messageChars(current) <= targetTokens * 4) break;
+    if (targetTokens && messageTokens(current, options.model) <= targetTokens) break;
     const engineConfig = config.engines[engine.id] ?? { enabled: true };
     if (!engineConfig.enabled) {
       stages.push({
@@ -358,6 +364,7 @@ export function compressRequest(
           mode,
           tools: toolSchema.tools ?? options.tools,
           targetTokens,
+          model: options.model,
           frozenMessageIndexes,
           toolCallOrigins: buildToolCallOrigins(current),
           ...(liveZoneStartIndex !== undefined && !engine.lossless
@@ -447,9 +454,9 @@ export function compressRequest(
   const stats: CompressionRequestStats = {
     originalChars,
     compressedChars,
-    estOriginalTokens: estimateTokensFromChars(originalChars),
-    estCompressedTokens: estimateTokensFromChars(compressedChars),
-    estSavedTokens: Math.max(0, Math.floor((originalChars - compressedChars) / 4)),
+    estOriginalTokens: originalEstimate,
+    estCompressedTokens: messageTokens(current, options.model),
+    estSavedTokens: Math.max(0, originalEstimate - messageTokens(current, options.model)),
     enginesApplied,
     discardedByGate,
     durationMs: performance.now() - started,
@@ -460,6 +467,7 @@ export function compressRequest(
   };
   if (options.recordStats !== false) recordCompressionStats(mode, stats);
   persistRequestStats(options.requestId, options.sessionKey, stats, mode);
+  recordMessageLedger(messages, current, options.sessionKey, ledgerScope);
   return {
     messages: current,
     mode,

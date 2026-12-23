@@ -43,6 +43,8 @@ export interface EngineContext {
    * liveZoneOnly is enabled; undefined means "no live-zone restriction". */
   liveZoneStartIndex?: number;
   sessionKey?: string;
+  /** Wire model used only to select a local tokenizer encoding. */
+  model?: string;
 }
 
 export interface EngineInput {
@@ -176,4 +178,6 @@ export interface CompressRequestOptions {
   sessionKey?: string;
   /** The request id from the incoming HTTP request, for stats persistence. */
   requestId?: string;
+  /** Wire model used only to select a local tokenizer encoding. */
+  model?: string;
 }
