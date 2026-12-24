@@ -92,6 +92,24 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
       const fresh: CustomModelEntry[] = [];
       for (const model of discovered) {
         if (registeredIds.has(model.id)) {
+          // Metadata-only refresh: upstream capability/context hints improve
+          // over time (e.g. an endpoint starts advertising think_efforts), so
+          // backfill existing rows without touching ranks, flags or chains.
+          if (model.contextWindow !== undefined || model.thinkEfforts !== undefined || model.supportsThinkingType !== undefined) {
+            db.prepare(`
+              UPDATE models SET
+                context_window = COALESCE(?, context_window),
+                think_efforts_json = COALESCE(?, think_efforts_json),
+                supports_thinking_type = COALESCE(?, supports_thinking_type)
+              WHERE platform = 'custom' AND model_id = ? AND endpoint_scope = ?
+            `).run(
+              model.contextWindow ?? null,
+              model.thinkEfforts ? JSON.stringify(model.thinkEfforts) : null,
+              model.supportsThinkingType ?? null,
+              model.id,
+              scope,
+            );
+          }
           result.skipped += 1;
           continue;
         }
@@ -119,7 +137,13 @@ export async function runCustomModelSync(db: Db): Promise<CustomModelSyncResult>
         }
         // Bare id only, like the dashboard's bulk "Fetch models" submit: no name
         // or capability claims invented here, they resolve in SQL on insert.
-        fresh.push({ modelId: model.id, displayName: null });
+        fresh.push({
+          modelId: model.id,
+          displayName: null,
+          ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
+          ...(model.thinkEfforts !== undefined ? { thinkEfforts: model.thinkEfforts } : {}),
+          ...(model.supportsThinkingType !== undefined ? { supportsThinkingType: model.supportsThinkingType } : {}),
+        });
       }
 
       if (fresh.length > 0) {

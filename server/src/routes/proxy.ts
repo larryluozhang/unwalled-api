@@ -466,6 +466,10 @@ proxyRouter.get('/models', (req: Request, res: Response) => {
         // param is only advertised when every platform the router might pick
         // honors it.
         supported_parameters: supportedParametersForPlatforms(m.platforms, { tools: m.supportsTools }),
+        // Kimi-style effort ladder; clients read `think_efforts.valid_efforts`
+        // to render low/high/max instead of a plain thinking on/off toggle.
+        ...(m.thinkEfforts ? { think_efforts: m.thinkEfforts } : {}),
+        ...(m.supportsThinkingType ? { supports_thinking_type: m.supportsThinkingType } : {}),
       })),
     ],
   });

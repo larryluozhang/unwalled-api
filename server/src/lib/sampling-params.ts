@@ -26,10 +26,11 @@ import type { Platform } from '@freellmapi/shared/types.js';
 import { getSetting } from '../db/index.js';
 
 // OpenAI's request-side reasoning knob. Wire values as of the current OpenAI
-// API: 'minimal'|'low'|'medium'|'high', plus 'none' (gpt-5.1). Forwarded
-// verbatim to openai-compat platforms per the policy below; the Google
-// adapter maps it natively onto generationConfig.thinkingConfig.
-export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high'] as const;
+// API: 'minimal'|'low'|'medium'|'high', plus 'none' (gpt-5.1); 'max' is Kimi /
+// Moonshot's top rung above 'high'. OpenAI-compat platforms only forward 'max'
+// to endpoints that explicitly accept it (allowMaxEffort); everywhere else it
+// clamps back to 'high' so strict upstreams never 400 on it.
+export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'max'] as const;
 export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 
 // Effort spellings clients actually send that aren't on OpenAI's scale, mapped
@@ -40,7 +41,7 @@ export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 // nothing is forwarded and the provider default stands — same rule
 // effortFromGeminiThinking applies to a -1 thinking budget.
 const EFFORT_ALIASES: Readonly<Record<string, ReasoningEffort>> = {
-  max: 'high', maximum: 'high', highest: 'high', ultra: 'high', xhigh: 'high', 'x-high': 'high',
+  maximum: 'high', highest: 'high', ultra: 'high', xhigh: 'high', 'x-high': 'high',
   mid: 'medium', moderate: 'medium', balanced: 'medium', normal: 'medium', standard: 'medium',
   min: 'minimal', minimum: 'minimal', lowest: 'minimal', xlow: 'minimal', 'x-low': 'minimal',
   off: 'none', disabled: 'none', disable: 'none',
@@ -338,7 +339,11 @@ const ANY_OBJECT_SCHEMA = {
  * applied, renames applied, undefined skipped. Adapters spread the result
  * into their OpenAI-shaped request bodies.
  */
-export function extendedBodyParams(platform: string, options: ExtendedSamplingOptions | undefined): Record<string, unknown> {
+export function extendedBodyParams(
+  platform: string,
+  options: ExtendedSamplingOptions | undefined,
+  opts?: { allowMaxEffort?: boolean },
+): Record<string, unknown> {
   if (!options) return {};
   const policy = PLATFORM_PARAM_POLICIES[platform as Platform];
   const dropped = new Set<string>(policy?.drop ?? []);
@@ -355,9 +360,15 @@ export function extendedBodyParams(platform: string, options: ExtendedSamplingOp
         && (value as { type?: string }).type === 'json_schema') {
       value = { type: 'json_object' };
     }
-    if (key === 'reasoning_effort' && policy?.reasoningEfforts) {
-      value = clampEffortTo(value as ReasoningEffort, policy.reasoningEfforts);
-      if (value === undefined) continue;
+    if (key === 'reasoning_effort') {
+      let effort: ReasoningEffort | undefined = value as ReasoningEffort;
+      if (policy?.reasoningEfforts) {
+        effort = clampEffortTo(effort, policy.reasoningEfforts);
+        if (effort === undefined) continue;
+      }
+      if (effort === 'max' && !opts?.allowMaxEffort) effort = 'high';
+      out[policy?.rename?.[key] ?? key] = effort;
+      continue;
     }
     out[policy?.rename?.[key] ?? key] = value;
   }

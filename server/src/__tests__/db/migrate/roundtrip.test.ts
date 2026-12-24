@@ -39,6 +39,7 @@ const ANALYTICS_LATENCY_PERCENTILE_INDEX_FILENAME = '20260902_000001_analytics_l
 const MCP_ENABLED_DEFAULT_FILENAME = '20260903_000001_mcp_enabled_default.ts';
 const RESPONSE_CACHE_FILENAME = '20260903_000002_response_cache.ts';
 const COMPRESSION_MESSAGE_LEDGER_FILENAME = '20261221_000001_compression_message_ledger.ts';
+const MODEL_THINK_EFFORTS_FILENAME = '20261224_000002_model_think_efforts.ts';
 
 interface SchemaRow {
   type: string;
@@ -137,6 +138,7 @@ describe('migration round trip', () => {
         '20261216_000001_compression_archive.ts',
         '20261216_000002_compression_request_stats.ts',
         COMPRESSION_MESSAGE_LEDGER_FILENAME,
+        MODEL_THINK_EFFORTS_FILENAME,
       ]);
     } finally {
       db.close();

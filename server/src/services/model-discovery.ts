@@ -33,12 +33,59 @@ const MAX_MODEL_ID_LENGTH = 256;
  *  when a non-chat kind is detected, so plain chat rows keep their shape. */
 export type DiscoveredModelKind = 'embedding' | 'image' | 'audio' | 'transcription' | 'video';
 
+export interface ThinkEffortsMeta {
+  support: true;
+  valid_efforts: string[];
+  default_effort?: string;
+}
+
+/** Validate an upstream `think_efforts` object (or `{valid, default}` from
+ *  `reasoning.effort`) into the exact wire shape clients read on /v1/models.
+ *  Returns undefined unless support is true and at least one non-empty effort
+ *  string is listed, so broken metadata never reaches the catalog. */
+export function parseThinkEffortsMeta(value: unknown): ThinkEffortsMeta | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const rec = value as Record<string, unknown>;
+  if (rec.support !== true) return undefined;
+  const rawList = Array.isArray(rec.valid_efforts) ? rec.valid_efforts : [];
+  const valid = [...new Set(rawList.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()))];
+  if (valid.length === 0) return undefined;
+  const out: ThinkEffortsMeta = { support: true, valid_efforts: valid };
+  if (typeof rec.default_effort === 'string' && valid.includes(rec.default_effort)) {
+    out.default_effort = rec.default_effort;
+  }
+  return out;
+}
+
+function thinkEffortsFromRecord(record: Record<string, unknown>): ThinkEffortsMeta | undefined {
+  const direct = parseThinkEffortsMeta(record.think_efforts);
+  if (direct) return direct;
+  const reasoning = record.reasoning;
+  if (reasoning && typeof reasoning === 'object' && !Array.isArray(reasoning)) {
+    const effort = (reasoning as Record<string, unknown>).effort;
+    if (effort && typeof effort === 'object' && !Array.isArray(effort)) {
+      const e = effort as Record<string, unknown>;
+      return parseThinkEffortsMeta({
+        support: true,
+        valid_efforts: e.valid,
+        default_effort: e.default,
+      });
+    }
+  }
+  return undefined;
+}
+
 export interface DiscoveredModel {
   id: string;
   ownedBy: string | null;
   /** Approximate context window in tokens when the upstream advertises one
    *  (OpenRouter's context_length, Ollama's ctx_len, max_model_len, ...). */
   contextWindow?: number;
+  /** Valid reasoning_effort levels when the upstream advertises them
+   *  (Kimi's `think_efforts` or `reasoning.effort`). */
+  thinkEfforts?: ThinkEffortsMeta;
+  /** Upstream `supports_thinking_type` ('only' | 'optional' | ...), when present. */
+  supportsThinkingType?: string;
   /** Human-readable price hint ("free", "$1.25/M in $2/M out") when the
    *  upstream ships one — normalized to USD per MILLION tokens (#685). */
   priceNote?: string;
@@ -333,6 +380,11 @@ function toDiscovered(entry: unknown): DiscoveredModel | null {
   // them, so a minimal `{ data: [{ id }] }` envelope keeps an identical shape.
   const contextWindow = firstNumber(record, CONTEXT_KEYS);
   if (contextWindow !== undefined) model.contextWindow = contextWindow;
+  const thinkEfforts = thinkEffortsFromRecord(record);
+  if (thinkEfforts !== undefined) model.thinkEfforts = thinkEfforts;
+  if (typeof record.supports_thinking_type === 'string' && record.supports_thinking_type.trim()) {
+    model.supportsThinkingType = record.supports_thinking_type.trim();
+  }
   const price = priceHintOf(record);
   if (price !== undefined) {
     model.priceNote = price.note;

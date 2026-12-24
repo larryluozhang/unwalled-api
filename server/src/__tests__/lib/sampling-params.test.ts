@@ -52,6 +52,13 @@ describe('extendedBodyParams (per-platform policy)', () => {
     expect(Object.keys(body).sort()).toEqual([...EXTENDED_SAMPLING_KEYS].sort());
   });
 
+  it("max effort only reaches upstreams with allowMaxEffort; others fall back to 'high'", () => {
+    expect(extendedBodyParams('custom', { reasoning_effort: 'max' }).reasoning_effort).toBe('high');
+    expect(extendedBodyParams('openai', { reasoning_effort: 'max' }).reasoning_effort).toBe('high');
+    expect(extendedBodyParams('custom', { reasoning_effort: 'max' }, { allowMaxEffort: true }).reasoning_effort).toBe('max');
+    expect(extendedBodyParams('github', { reasoning_effort: 'max' }, { allowMaxEffort: true }).reasoning_effort).toBe('high');
+  });
+
   it('mistral: renames seed to random_seed and drops the unsupported set', () => {
     const body = extendedBodyParams('mistral', allSet);
     expect(body.random_seed).toBe(7);
@@ -192,8 +199,10 @@ describe('reasoning_effort normalization (#619 — off-scale values must not 400
     expect(normalizeReasoningEffort('  High ')).toBe('high');
   });
 
-  it("clamps 'max' and its spellings to the top of the scale", () => {
-    for (const alias of ['max', 'maximum', 'MAX', 'highest', 'ultra', 'xhigh', 'x-high']) {
+  it("keeps 'max' for capable upstreams and clamps its other spellings to 'high'", () => {
+    expect(normalizeReasoningEffort('max')).toBe('max');
+    expect(normalizeReasoningEffort(' MAX ')).toBe('max');
+    for (const alias of ['maximum', 'MAXIMUM', 'highest', 'ultra', 'xhigh', 'x-high']) {
       expect(normalizeReasoningEffort(alias)).toBe('high');
     }
   });
@@ -214,8 +223,9 @@ describe('reasoning_effort normalization (#619 — off-scale values must not 400
   });
 
   it('pickSamplingParams clamps rather than forwarding an off-scale value', () => {
-    expect(pickSamplingParams({ reasoning_effort: 'max' })).toEqual({ reasoning_effort: 'high' });
-    expect(pickSamplingParams({ reasoning: { effort: 'max' } })).toEqual({ reasoning_effort: 'high' });
+    expect(pickSamplingParams({ reasoning_effort: 'max' })).toEqual({ reasoning_effort: 'max' });
+    expect(pickSamplingParams({ reasoning: { effort: 'max' } })).toEqual({ reasoning_effort: 'max' });
+    expect(pickSamplingParams({ reasoning_effort: 'maximum' })).toEqual({ reasoning_effort: 'high' });
     expect(pickSamplingParams({ reasoning_effort: 'adaptive' })).toEqual({});
     expect(pickSamplingParams({ reasoning_effort: 'nonsense', seed: 3 })).toEqual({ seed: 3 });
   });

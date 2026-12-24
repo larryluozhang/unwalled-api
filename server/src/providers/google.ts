@@ -222,10 +222,11 @@ const GROUNDING_TOOL_NAMES = new Set(['google_search', 'googlesearch', 'google_s
 // budgets follow the common gateway convention (OpenRouter's effort mapping);
 // 'none'/'minimal' disable thinking outright. Models that can't run at the
 // requested budget 400 and fail over like any provider-invalid request.
-const EFFORT_THINKING_BUDGET: Record<'low' | 'medium' | 'high', number> = {
+const EFFORT_THINKING_BUDGET: Record<'low' | 'medium' | 'high' | 'max', number> = {
   low: 1024,
   medium: 8192,
   high: 24576,
+  max: 24576,
 };
 
 // Gemma has no thinking knob at all: the API 400s "Thinking budget is not

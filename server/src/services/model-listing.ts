@@ -2,6 +2,16 @@ import type { ModelListRow } from '@freellmapi/shared/types.js';
 import { getDb } from '../db/index.js';
 import { isUnifyEnabled, getModelGroups } from './model-groups.js';
 import { hasUsableKeyForModel } from './router.js';
+import { parseThinkEffortsMeta, type ThinkEffortsMeta } from './model-discovery.js';
+
+function decodeThinkEfforts(raw: string | null | undefined): ThinkEffortsMeta | null {
+  if (!raw) return null;
+  try {
+    return parseThinkEffortsMeta(JSON.parse(raw)) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // Shared catalog-listing logic behind both the OpenAI `GET /v1/models` and the
 // Anthropic `GET /v1/models` endpoints, so the two wire formats list the exact
@@ -21,6 +31,8 @@ export interface NormalizedModel {
   // `supported_parameters` so agents can pick knobs per model.
   platforms: string[];
   supportsTools: boolean;
+  thinkEfforts?: ThinkEffortsMeta | null;
+  supportsThinkingType?: string | null;
   // Dynamic execution status for agents: `ready` (a key can serve it right
   // now), `needsKey` (disabled, or no enabled key matches it — available=0's
   // breakdown), or `exhausted` (keys exist but every one is currently blocked,
@@ -69,9 +81,10 @@ export function buildModelListing(): ModelListing {
   if (isUnifyEnabled()) {
     // Unify ON: one entry per logical model group. Pull per-row availability +
     // context keyed by db id, then aggregate over each group's members.
-    type AvailRow = { id: number; platform: string; intelligence_rank: number; context_window: number | null; enabled: number; available: number; supports_tools: number };
+    type AvailRow = { id: number; platform: string; intelligence_rank: number; context_window: number | null; enabled: number; available: number; supports_tools: number; think_efforts_json: string | null; supports_thinking_type: string | null };
     const rows = db.prepare(`
       SELECT m.id, m.platform, m.intelligence_rank, m.context_window, m.supports_tools,
+             m.think_efforts_json, m.supports_thinking_type,
              m.enabled AS enabled, ${availableExpr} AS available
       FROM models m
     `).all() as AvailRow[];
@@ -79,6 +92,12 @@ export function buildModelListing(): ModelListing {
     allListed = getModelGroups().map(g => {
       const infos = g.members.map(m => byId.get(m.model_db_id)).filter(Boolean) as AvailRow[];
       const ctxs = infos.map(i => i.context_window).filter((c): c is number => c != null);
+      const thinkEfforts = infos.find(i => i.available === 1 && decodeThinkEfforts(i.think_efforts_json))?.think_efforts_json
+        ?? infos.find(i => decodeThinkEfforts(i.think_efforts_json))?.think_efforts_json
+        ?? null;
+      const thinkingType = infos.find(i => i.available === 1 && i.supports_thinking_type)?.supports_thinking_type
+        ?? infos.find(i => i.supports_thinking_type)?.supports_thinking_type
+        ?? null;
       const available = infos.some(i => i.available === 1) ? 1 : 0;
       return {
         id: g.canonicalId,
@@ -90,6 +109,8 @@ export function buildModelListing(): ModelListing {
         intel: infos.length ? Math.min(...infos.map(i => i.intelligence_rank)) : Number.MAX_SAFE_INTEGER,
         platforms: [...new Set(infos.map(i => i.platform))],
         supportsTools: infos.some(i => i.supports_tools === 1),
+        thinkEfforts: decodeThinkEfforts(thinkEfforts),
+        supportsThinkingType: thinkingType,
         // A group is ready when ANY member can serve it — that is exactly the
         // choice the router has when it dispatches the group.
         executionStatus: executionStatusFor(g.members.map(m => m.model_db_id), available),
@@ -99,9 +120,9 @@ export function buildModelListing(): ModelListing {
     // Unify OFF: one entry per model_id (dedup picks the available, smartest
     // representative row).
     const models = db.prepare(`
-      SELECT platform, model_id, display_name, context_window, enabled, available, intelligence_rank, id, supports_tools
+      SELECT platform, model_id, display_name, context_window, enabled, available, intelligence_rank, id, supports_tools, think_efforts_json, supports_thinking_type
       FROM (
-        SELECT m.platform, m.model_id, m.display_name, m.context_window, m.intelligence_rank, m.id, m.supports_tools,
+        SELECT m.platform, m.model_id, m.display_name, m.context_window, m.intelligence_rank, m.id, m.supports_tools, m.think_efforts_json, m.supports_thinking_type,
                m.enabled AS enabled,
                ${availableExpr} AS available,
                ROW_NUMBER() OVER (
@@ -111,13 +132,15 @@ export function buildModelListing(): ModelListing {
         FROM models m
       )
       WHERE rn = 1
-    `).all() as (ModelListRow & { intelligence_rank: number; id: number; supports_tools: number })[];
+    `).all() as (ModelListRow & { intelligence_rank: number; id: number; supports_tools: number; think_efforts_json: string | null; supports_thinking_type: string | null })[];
     allListed = models.map(m => ({
       id: m.model_id, name: m.display_name, ownedBy: m.platform,
       available: m.available, enabled: m.enabled, contextWindow: m.context_window,
       intel: m.intelligence_rank,
       platforms: [m.platform],
       supportsTools: m.supports_tools === 1,
+      thinkEfforts: decodeThinkEfforts(m.think_efforts_json),
+      supportsThinkingType: m.supports_thinking_type,
       executionStatus: executionStatusFor([m.id], m.available),
     }));
   }

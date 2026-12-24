@@ -965,6 +965,24 @@ describe('reasoning: request knob + <think> extraction (P2 #16)', () => {
     expect(body).not.toHaveProperty('reasoning_effort');
   });
 
+  it("sends 'max' to Moonshot/Kimi endpoints and degrades to 'high' elsewhere", async () => {
+    vi.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '203.0.113.10', family: 4 }] as any);
+    const bodies: any[] = [];
+    vi.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse((init as any).body));
+      return mockOk('hi');
+    });
+    const kimi = new OpenAICompatProvider({ platform: 'custom', name: 'K', baseUrl: 'https://api.kimi.com/coding/v1' });
+    const moonshot = new OpenAICompatProvider({ platform: 'custom', name: 'M', baseUrl: 'https://api.moonshot.ai/v1' });
+    const relay = new OpenAICompatProvider({ platform: 'custom', name: 'R', baseUrl: 'https://relay.example.com/v1' });
+    await kimi.chatCompletion('k', [{ role: 'user', content: 'q' }], 'k3', { reasoning_effort: 'max' });
+    await moonshot.chatCompletion('k', [{ role: 'user', content: 'q' }], 'k3', { reasoning_effort: 'max' });
+    await relay.chatCompletion('k', [{ role: 'user', content: 'q' }], 'some-model', { reasoning_effort: 'max' });
+    expect(bodies[0].reasoning_effort).toBe('max');
+    expect(bodies[1].reasoning_effort).toBe('max');
+    expect(bodies[2].reasoning_effort).toBe('high');
+  });
+
   it('sends nothing reasoning-related when the knob is absent (default unchanged)', async () => {
     let raw = '';
     vi.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {

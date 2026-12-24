@@ -4,6 +4,7 @@ import { customModelSeed } from './custom-model-seed.js';
 import { ensureModelInProfiles } from './profile-models.js';
 import { clearCustomModelTombstone } from './custom-model-tombstone.js';
 import { endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
+import type { ThinkEffortsMeta } from './model-discovery.js';
 
 // ── Shared custom-model registration ─────────────────────────────────────────
 //
@@ -20,6 +21,9 @@ export interface CustomModelEntry {
   displayName: string | null;
   supportsTools?: boolean;
   supportsVision?: boolean;
+  contextWindow?: number;
+  thinkEfforts?: ThinkEffortsMeta;
+  supportsThinkingType?: string;
 }
 
 export interface RegisteredCustomModel {
@@ -92,7 +96,7 @@ export function registerCustomChatModels(
   const seed = customModelSeed(db);
 
   const registered: RegisteredCustomModel[] = [];
-  for (const { modelId, displayName, supportsTools, supportsVision } of entries) {
+  for (const { modelId, displayName, supportsTools, supportsVision, contextWindow, thinkEfforts, supportsThinkingType } of entries) {
     // #926: this is an EXPLICIT registration (POST /custom, bulk importer or
     // the dashboard's "Fetch models" submit), so it overrides a previous
     // deletion. The scheduled sync never reaches this loop for a tombstoned
@@ -113,21 +117,27 @@ export function registerCustomChatModels(
       INSERT INTO models
         (platform, model_id, display_name, intelligence_rank, speed_rank, size_label,
          rpm_limit, rpd_limit, tpm_limit, tpd_limit, monthly_token_budget, context_window, enabled, key_id,
-         supports_tools, supports_vision, source, endpoint_scope)
+         supports_tools, supports_vision, source, endpoint_scope, think_efforts_json, supports_thinking_type)
       VALUES ('custom', @modelId, COALESCE(@displayName, @modelId), @intelligenceRank, @speedRank, @sizeLabel,
-         NULL, NULL, NULL, NULL, '', NULL, 1, @keyId,
-         COALESCE(@tools, 1), COALESCE(@vision, 0), 'user', @endpointScope)
+         NULL, NULL, NULL, NULL, '', @contextWindow, 1, @keyId,
+         COALESCE(@tools, 1), COALESCE(@vision, 0), 'user', @endpointScope, @thinkEffortsJson, @thinkingType)
       ON CONFLICT(platform, model_id, endpoint_scope)
       DO UPDATE SET
         display_name = COALESCE(@displayName, display_name),
         key_id = excluded.key_id,
         enabled = 1,
         supports_tools = COALESCE(@tools, supports_tools),
-        supports_vision = COALESCE(@vision, supports_vision)
+        supports_vision = COALESCE(@vision, supports_vision),
+        context_window = COALESCE(@contextWindow, context_window),
+        think_efforts_json = COALESCE(@thinkEffortsJson, think_efforts_json),
+        supports_thinking_type = COALESCE(@thinkingType, supports_thinking_type)
     `).run({
       modelId, displayName, keyId: bindKeyId, tools: toolsParam, vision: visionParam,
       intelligenceRank: seed.intelligenceRank, speedRank: seed.speedRank, sizeLabel: seed.sizeLabel,
       endpointScope,
+      contextWindow: contextWindow ?? null,
+      thinkEffortsJson: thinkEfforts ? JSON.stringify(thinkEfforts) : null,
+      thinkingType: supportsThinkingType ?? null,
     });
 
     // Read back rather than echo the submitted values: an omitted display name

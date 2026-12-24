@@ -11,9 +11,9 @@ import { assessProviderUrl } from '../lib/url-guard.js';
 import { verifyCredentials } from '../services/auth.js';
 import { getActiveCooldownsForKeys, clearCooldownsForKey } from '../services/ratelimit.js';
 import { resolveCustomEndpointKey, customEndpointKeyIds, siblingEndpointKeyId, endpointHasCredential } from '../services/custom-endpoint.js';
-import { registerCustomModels, registerCustomChatModels } from '../services/custom-model-register.js';
+import { registerCustomModels, registerCustomChatModels, type CustomModelEntry } from '../services/custom-model-register.js';
 import { registerCustomMediaModel } from '../services/custom-media-register.js';
-import { discoverEndpointModels, probeEndpointModel, classifyModelId, ModelDiscoveryError } from '../services/model-discovery.js';
+import { discoverEndpointModels, probeEndpointModel, classifyModelId, parseThinkEffortsMeta, ModelDiscoveryError } from '../services/model-discovery.js';
 import { discoverAndRegisterAgentRouterModels } from '../services/agentrouter-models.js';
 import { probeEmbeddingDimensions, registerCustomEmbeddingModel } from '../services/embeddings.js';
 import { endpointScopeForBaseUrl, normalizeBaseUrl } from '../lib/endpoint-scope.js';
@@ -654,6 +654,9 @@ const modelEntrySchema = z.union([
     displayName: z.string().optional(),
     supportsTools: z.boolean().optional(),
     supportsVision: z.boolean().optional(),
+    contextWindow: z.number().int().positive().optional(),
+    thinkEfforts: z.unknown().optional(),
+    supportsThinkingType: z.string().optional(),
   }),
 ]);
 // `baseUrl` and `keyId` are both optional but at least one is required: the
@@ -1092,23 +1095,33 @@ keysRouter.post('/custom', async (req: Request, res: Response) => {
   // whatever name it already has on re-registration (see the upsert below).
   const topTools = parsed.data.supportsTools;
   const topVision = parsed.data.supportsVision;
-  const entries: { modelId: string; displayName: string | null; supportsTools?: boolean; supportsVision?: boolean }[] = [];
+  const entries: CustomModelEntry[] = [];
   const seen = new Set<string>();
-  const addEntry = (rawId: string, rawDisplay?: string, tools?: boolean, vision?: boolean) => {
+  const addEntry = (
+    rawId: string,
+    rawDisplay?: string,
+    tools?: boolean,
+    vision?: boolean,
+    meta?: { contextWindow?: number; thinkEfforts?: unknown; supportsThinkingType?: string },
+  ) => {
     const modelId = rawId.trim();
     if (!modelId || seen.has(modelId)) return;
     seen.add(modelId);
+    const thinkEfforts = meta?.thinkEfforts !== undefined ? parseThinkEffortsMeta(meta.thinkEfforts) : undefined;
     entries.push({
       modelId,
       displayName: rawDisplay?.trim() || null,
       supportsTools: tools ?? topTools,
       supportsVision: vision ?? topVision,
+      ...(meta?.contextWindow !== undefined ? { contextWindow: meta.contextWindow } : {}),
+      ...(thinkEfforts !== undefined ? { thinkEfforts } : {}),
+      ...(meta?.supportsThinkingType !== undefined ? { supportsThinkingType: meta.supportsThinkingType } : {}),
     });
   };
   if (parsed.data.model?.trim()) addEntry(parsed.data.model, parsed.data.displayName);
   for (const m of parsed.data.models ?? []) {
     if (typeof m === 'string') addEntry(m);
-    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision);
+    else addEntry(m.model, m.displayName, m.supportsTools, m.supportsVision, m);
   }
   // A lone model submitted through the plural `models` also carries its name in
   // the top-level `displayName` — that is exactly what the dashboard's custom

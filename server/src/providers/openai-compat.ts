@@ -307,7 +307,7 @@ export class OpenAICompatProvider extends BaseProvider {
         tools: options?.tools,
         tool_choice: options?.tool_choice,
         parallel_tool_calls: this.resolveParallelToolCalls(options),
-        ...extendedBodyParams(this.platform, options),
+        ...extendedBodyParams(this.platform, options, { allowMaxEffort: isMoonshotEndpoint(this.baseUrl) }),
       }),
       // 'request' bounds: the deadline covers the body read too, so a 200
       // whose body hangs aborts instead of stalling res.json() forever.
@@ -462,7 +462,7 @@ export class OpenAICompatProvider extends BaseProvider {
         tools: options?.tools,
         tool_choice: options?.tool_choice,
         parallel_tool_calls: this.resolveParallelToolCalls(options),
-        ...extendedBodyParams(this.platform, options),
+        ...extendedBodyParams(this.platform, options, { allowMaxEffort: isMoonshotEndpoint(this.baseUrl) }),
         stream: true,
         stream_options: options?.stream_options,
       }),
