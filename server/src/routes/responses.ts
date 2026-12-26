@@ -1234,11 +1234,14 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
           if (isClientAbortError(streamErr)) throw streamErr;
           // A committed stream can't fail over (bytes already sent) — surface a
           // response.failed event honestly and stop. A pre-commit failure throws
-          // through to the shared loop for cooldown + failover. Once a keepalive
-          // has flushed, the 200 headers are on the wire too, so that path must
-          // also end as an SSE failed event rather than let onExhausted write a
-          // JSON status.
-          if (streamStarted || keepaliveFlushed) {
+          // through to the shared loop for cooldown + failover. A pre-commit
+          // keepalive flush is NOT a commit: the skeleton (response.created) has
+          // not left, so real failover is still possible — throw to the shared
+          // loop. The 200 headers are already on the wire, but that is exactly
+          // what commit() (which skips res.setHeader when keepaliveFlushed) and
+          // the onExhausted/onFatal callbacks (which emit an SSE response.failed
+          // via headersOnWire()) already handle, so no ERR_HTTP_HEADERS_SENT.
+          if (streamStarted) {
             stopKeepalive();
             const safe = sanitizeProviderErrorMessage(formatErrorWithCause(streamErr));
             traceRouteEvent('Responses', {
