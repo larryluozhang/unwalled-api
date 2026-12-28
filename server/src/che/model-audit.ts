@@ -17,6 +17,7 @@ import { getDb, getUnifiedApiKey, initDb } from '../db/index.js';
 import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './audit-settings.js';
 import { defaultModelsUrlFor, discoveryExclusionReason, modelsAuthToken } from '../providers/index.js';
 import { PRICE_GATED_PLATFORMS, candidatePaidVerdict } from './audit-candidate-gate.js';
+import { kindOf } from './audit-model-kind.js';
 import { customModelSeed } from '../services/custom-model-seed.js';
 import { applyModelOverrides, upsertModelOverrides, type ModelOverridePatch } from '../services/model-state.js';
 import { decrypt } from '../lib/crypto.js';
@@ -78,28 +79,6 @@ function discoveryModelsUrl(platform: string, keyBaseUrl: string | null, apiKey:
   const rowUrl = keyBaseUrl && keyBaseUrl !== 'default' ? keyBaseUrl.trim().replace(/\/+$/, '') : '';
   if (rowUrl) return rowUrl.endsWith('/models') ? rowUrl : `${rowUrl}/models`;
   return defaultModelsUrlFor(platform, apiKey) ?? null;
-}
-
-type ModelKind = 'chat' | 'embedding' | 'rerank' | 'transcription' | 'tts' | 'ocr' | 'image' | 'video' | 'moderation' | 'realtime';
-
-/** 按模型名粗判类型（决定探测端点与注册去向） */
-function kindOf(modelId: string): ModelKind {
-  const t = modelId.toLowerCase();
-  // che.29: rerank 必须先于 bge- 判定（bge-reranker-v2-m3 含 bge- 会被误判 embedding）
-  if (/rerank/.test(t)) return 'rerank';
-  // che.21: bge/gte/e5/jina 等向量模型名不含 embed——.cn 审计把 BAAI/bge-* 误判 chat 报 not_callable
-  if (/embed|bge-|gte-|e5-|jina|text-embedding/.test(t)) return 'embedding';
-  // che.29: XingChenASR/SenseVoice 等国产 ASR 命名
-  if (/whisper|transcribe|(^|[^a-z])asr([^a-z]|$)|sensevoice/.test(t)) return 'transcription';
-  if (/voxtral.*tts|orpheus|(^|[^a-z])tts([^a-z]|$)/.test(t)) return 'tts';
-  if (/voxtral/.test(t)) return 'transcription';
-  if (/ocr/.test(t)) return 'ocr';
-  if (/moderation|prompt-guard|safeguard|guard-/.test(t)) return 'moderation';
-  if (/realtime/.test(t)) return 'realtime';
-  // che.29: 视频生成模型单列（seedance 等任务制 API 与 image 不同）
-  if (/seedance|video|veo|sora|kling|hailuo/.test(t)) return 'video';
-  if (/image|flux|diffusion|dall-e|seedream|imagen|kolors|sdxl|stable-diffusion/.test(t)) return 'image';
-  return 'chat';
 }
 
 /** 上游已实现的 embeddings/audio 适配器平台（以目录现存 embedding_models/media_models 平台为准） */
