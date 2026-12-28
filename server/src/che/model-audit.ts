@@ -4,7 +4,9 @@
  * 相对 v2 新增：
  *  - 配额补全：che/quota-facts.json 静态事实（人工核实过）+ AMD 用量 API 尝试，
  *    经 model_overrides（目录模型，合并写）/ 直写 models 表（custom 模型）落库
- *  - speed_rank 实测：按本轮探测延迟对 ok 模型重排名次（overrides.speedRank）
+ *  - speed_rank 实测：按本轮探测延迟对 ok 模型重排名次（2026-12-28 起直写
+ *    models.speed_rank，目录与 custom 一视同仁；不再写 overrides.speedRank，
+ *    避免钉死观测回写 #619）
  *  - quirk 告警：连续两轮 error_other/probe_error/timeout 的模型标记 quirk_suspect 报人工
  *  - 修正：override 写入改为读-合并-写（不再覆盖用户已有选择）
  *
@@ -16,6 +18,7 @@ import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './
 import { customModelSeed } from '../services/custom-model-seed.js';
 import { applyModelOverrides, upsertModelOverrides, type ModelOverridePatch } from '../services/model-state.js';
 import { decrypt } from '../lib/crypto.js';
+import { AUDIT_PLATFORM_HEADER } from '../lib/header-value.js';
 import { readFileSync } from 'node:fs';
 
 const GATEWAY = process.env.CHE_AUDIT_GATEWAY ?? 'http://127.0.0.1:3001';
@@ -183,9 +186,18 @@ function classifyCandidate(status: number, body: string): Category {
 async function probeViaGateway(unifiedKey: string, modelId: string, platform?: string) {
   const start = Date.now();
   try {
+    // 2026-12-28（付费 key 串烧事故）：不带平台钉，网关解析裸 model_id 时会在
+    // 所有平台间挑行——同名模型落在付费 custom key 上，探测就烧钱（实测
+    // z-ai/glm-5.3-flash 探测两次都落在 custom key 47）。AUDIT_PLATFORM_HEADER
+    // 把候选过滤到被审计平台；网关侧只对带此头的请求生效，普通客户端零变化。
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${unifiedKey}`,
+    };
+    if (platform) headers[AUDIT_PLATFORM_HEADER] = platform;
     const res = await fetch(`${GATEWAY}/v1/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${unifiedKey}` },
+      headers,
       body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'ping' }], max_tokens: PROBE_MAX_TOKENS }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -589,14 +601,19 @@ async function main(): Promise<void> {
   if (WRITE && okLatencies.length > 0) {
     console.log('\n=== speed_rank 实测重排 ===');
     okLatencies.sort((a, b) => a.latencyMs - b.latencyMs);
+    // 2026-12-28：实测排名直写 models.speed_rank，目录与 custom 模型一视同仁。
+    // 旧实现经 mergeOverride 写 model_overrides.speedRank，两个恶果：
+    // ① router 的观测回写（writeObservedSpeedRanks，#619）对带 speedRank
+    //    覆盖键的模型整只跳过，一轮审计就把几乎全目录钉死，回写形同虚设；
+    // ② 生产里 custom 模型 source='user'（不是 'custom'），isCustom 判不中，
+    //    platform='custom' 的行也被盖了覆盖键。
+    // 用户在仪表盘手改速度仍走 override 路径、优先级更高；观测回写也只对
+    // 无覆盖键的模型生效，三者互不打架。历史脏键由迁移
+    // 20261228_000001_strip_audit_speed_rank 清除。
+    const setRank = db.prepare('UPDATE models SET speed_rank = ? WHERE platform = ? AND model_id = ?');
     let rank = 1;
     for (const m of okLatencies) {
-      const isCustom = (db.prepare("SELECT source FROM models WHERE platform = ? AND model_id = ?").get(m.platform, m.modelId) as { source: string } | undefined)?.source === 'custom';
-      if (isCustom) {
-        db.prepare('UPDATE models SET speed_rank = ? WHERE platform = ? AND model_id = ?').run(rank, m.platform, m.modelId);
-      } else {
-        mergeOverride(db, m.platform, m.modelId, { speedRank: rank });
-      }
+      setRank.run(rank, m.platform, m.modelId);
       record(m.platform, m.modelId, 'speed_ranked', `rank=${rank} @ ${m.latencyMs}ms`);
       bump('speed_ranked');
       rank++;

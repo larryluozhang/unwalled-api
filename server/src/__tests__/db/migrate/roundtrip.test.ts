@@ -41,6 +41,7 @@ const RESPONSE_CACHE_FILENAME = '20260903_000002_response_cache.ts';
 const COMPRESSION_MESSAGE_LEDGER_FILENAME = '20261221_000001_compression_message_ledger.ts';
 const KEY_TRANSPORT_FAILURE_STREAK_FILENAME = '20261224_000001_key_transport_failure_streak.ts';
 const MODEL_THINK_EFFORTS_FILENAME = '20261224_000002_model_think_efforts.ts';
+const STRIP_AUDIT_SPEED_RANK_FILENAME = '20261228_000001_strip_audit_speed_rank.ts';
 
 interface SchemaRow {
   type: string;
@@ -141,6 +142,7 @@ describe('migration round trip', () => {
         COMPRESSION_MESSAGE_LEDGER_FILENAME,
         KEY_TRANSPORT_FAILURE_STREAK_FILENAME,
         MODEL_THINK_EFFORTS_FILENAME,
+        STRIP_AUDIT_SPEED_RANK_FILENAME,
       ]);
     } finally {
       db.close();
@@ -179,6 +181,32 @@ describe('migration round trip', () => {
       db.prepare(`
         INSERT INTO settings (key, value) VALUES ('enable_mcp', '1')
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run();
+
+      // Same once more for the audit speedRank strip (2026-12-28): its up()
+      // deletes keys che_model_audit proves audit-owned. che_model_audit is
+      // created ad-hoc by the audit runner (not by a migration), so mirror its
+      // schema here and seed one 'speed_ranked' evidence row. The down() re-stamps
+      // the key from that evidence (state changes → the per-migration down
+      // assertion passes); the model_overrides table itself is DROPPED and
+      // recreated empty by the older catalog_model_state migration, so its rows
+      // cannot survive a full down-to-baseline — deliberately seed no
+      // model_overrides rows, and the final up ends on an empty table that
+      // matches the empty fullState snapshot.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS che_model_audit (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_at TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          detail TEXT NOT NULL DEFAULT '',
+          latency_ms INTEGER
+        );
+      `);
+      db.prepare(`
+        INSERT INTO che_model_audit (run_at, platform, model_id, category, detail)
+        VALUES ('2026-12-25T00:00:00.000Z', 'groq', 'roundtrip-probed', 'speed_ranked', 'rank=12 @ 900ms')
       `).run();
 
       const fullState = snapshotAppState(db);

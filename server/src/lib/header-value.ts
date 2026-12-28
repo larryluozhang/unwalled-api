@@ -53,3 +53,16 @@ export function safeHeaderValue(value: string, maxLength = MAX_HEADER_VALUE_LENG
 export function routedViaValue(platform: string, modelId: string): string {
   return safeHeaderValue(`${platform}/${modelId}`);
 }
+
+/**
+ * The scheduled model audit (che/model-audit.ts) probes through this gateway's
+ * /v1/chat/completions with a bare model id. Without a platform pin, the
+ * router resolves the id across every platform that carries it — including a
+ * PAID custom relay key — so probes billed someone else's paid quota (verified
+ * in prod 2026-12-28: z-ai/glm-5.3-flash probes landed on custom key 47).
+ * The audit sends this header to scope the candidate pool to the platform it
+ * is auditing; the gateway honors it ONLY in the explicit-model resolution of
+ * /v1/chat/completions (routes/proxy.ts) and only when a model is actually
+ * named, so ordinary clients are unaffected (the header is absent → no-op).
+ */
+export const AUDIT_PLATFORM_HEADER = 'x-unwalled-audit-platform';

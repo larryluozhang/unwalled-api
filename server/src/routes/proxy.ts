@@ -26,7 +26,7 @@ import { observeServedModel } from '../lib/served-model.js';
 import { parseCacheDirective, cacheActive, isCacheableTemperature, computeCacheKey, getCachedResponse, storeCachedResponse, getCachedStreamResponse, storeCachedStreamResponse, STREAM_CACHE_MAX_BYTES } from '../services/cache.js';
 import { normalizeIdempotencyKey, hashIdempotencyKey, computeIdempotencyFingerprint, lookupIdempotencyReplay, storeIdempotencyResult } from '../services/idempotency.js';
 import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, shouldUseSameRouteTransientRetry, exhaustedRetryError, setFallbackHeaders, exhaustionErrorPayload, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
-import { routedViaValue, safeHeaderValue } from '../lib/header-value.js';
+import { routedViaValue, safeHeaderValue, AUDIT_PLATFORM_HEADER } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, supportedParametersForPlatforms } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
@@ -2097,6 +2097,19 @@ const estimatedInputTokens = messageTokens(messages, requestedModel);
     strategyKey = resolvedChain.strategyKey;
   }
 
+  // Audit platform pin (lib/header-value.ts): the scheduled model audit probes
+  // through this endpoint with a bare model id plus this header, naming the
+  // platform being audited. Scope the explicit-model resolution below to that
+  // platform so a model_id shared with a paid custom relay can never catch the
+  // probe. Everything else — a request without the header, or an auto one —
+  // resolves exactly as before.
+  const auditPlatformRaw = req.headers[AUDIT_PLATFORM_HEADER];
+  const auditPlatform = typeof auditPlatformRaw === 'string' && auditPlatformRaw.trim()
+    ? auditPlatformRaw.trim()
+    : Array.isArray(auditPlatformRaw) && auditPlatformRaw[0]?.trim()
+      ? auditPlatformRaw[0]!.trim()
+      : null;
+
   // Cache affinity context: soft-prefer the key that served a cache-worthy
   // prefix last time. Only active when the profile opts in (cache mode).
   const affinityMode = resolvedChain?.cacheStickinessMode ?? 'legacy';
@@ -2160,64 +2173,89 @@ const estimatedInputTokens = messageTokens(messages, requestedModel);
     preferredModel = resolveStickyPreference(getStickyModel(messages, sessionIdHeader, strategyKey), resolvedChain?.chain);
   } else if (requestedModel) {
     const db = getDb();
-    // Unify ON: a requested id (canonical slug OR any provider's model_id) maps
-    // to the whole logical-model group, and we route STRICTLY across only its
-    // providers — failing over between them, never to a different model (#335).
-    const resolved = isUnifyEnabled() ? resolveRequestedIdForDispatch(requestedModel, getModelGroups()) : null;
-    const members = resolved?.memberDbIds ?? null;
-    if (members && members.length > 0) {
-      groupChain = resolveModelGroupCandidates(members, resolved!.demotedDbIds);
-      if (groupChain.length === 0) {
-        // Distinguish a catalog-disabled model (404 model_not_found, OpenAI
-        // semantics) from one whose providers are present but unusable
-        // (chain-disabled / no key) — the latter is a server-side
-        // configuration gap, so it renders an honest 503.
-        const placeholders = members.map(() => '?').join(',');
-        const anyEnabled = db.prepare(`SELECT 1 FROM models WHERE id IN (${placeholders}) AND enabled = 1 LIMIT 1`).get(...members);
-        if (anyEnabled) {
-          res.status(503).json({
-            error: {
-              message: `Model '${requestedModel}' has no providers with an enabled key. Add a provider API key for it, use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
-              type: 'service_unavailable',
-              code: 'no_providers_configured',
-            },
-            execution_id: requestGroupId,
-          });
-        } else {
-          res.status(404).json({
-            error: {
-              message: `Model '${requestedModel}' is disabled. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
-              type: 'invalid_request_error',
-              code: 'model_not_found',
-            },
-            execution_id: requestGroupId,
-          });
-        }
-        return;
-      }
-      stickyStrategyKey = requestedModel;
-      const sticky = getStickyModel(messages, sessionIdHeader, stickyStrategyKey);
-      // Only prefer the sticky member if it's actually IN this group — passing a
-      // non-member as preferredModelDbId would make routeRequest inject an
-      // off-group model and break strict pinning.
-      preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
-    } else {
-      // Unify OFF, or an id that isn't in the catalog: legacy single-row pin.
-      const enabled = db.prepare('SELECT id FROM models WHERE model_id = ? AND enabled = 1').get(requestedModel) as { id: number } | undefined;
-      if (enabled) {
-        preferredModel = enabled.id;
+    // Audit platform pin: resolve the requested id ON the audited platform
+    // only, as a STRICT chain (same mechanism as a unified-group pin), so a
+    // bare model id shared with another platform — notably a paid custom
+    // relay — can neither be picked nor failed over to. No route on that
+    // platform → clean 404, never a cross-platform fallback.
+    if (auditPlatform) {
+      const pinned = db.prepare(
+        'SELECT id FROM models WHERE platform = ? AND model_id = ? AND enabled = 1',
+      ).get(auditPlatform, requestedModel) as { id: number } | undefined;
+      if (pinned) {
+        preferredModel = pinned.id;
+        groupChain = resolveModelGroupCandidates([pinned.id]);
       } else {
-        const disabled = db.prepare('SELECT id FROM models WHERE model_id = ?').get(requestedModel) as { id: number } | undefined;
-        const reason = disabled ? 'is disabled' : 'is not in the catalog';
         res.status(404).json({
           error: {
-            message: `Model '${requestedModel}' ${reason}. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
+            message: `Model '${requestedModel}' has no enabled route on platform '${auditPlatform}' (audit pin).`,
             type: 'invalid_request_error',
             code: 'model_not_found',
           },
           execution_id: requestGroupId,
         });
         return;
+      }
+    } else {
+      // Unify ON: a requested id (canonical slug OR any provider's model_id) maps
+      // to the whole logical-model group, and we route STRICTLY across only its
+      // providers — failing over between them, never to a different model (#335).
+      const resolved = isUnifyEnabled() ? resolveRequestedIdForDispatch(requestedModel, getModelGroups()) : null;
+      const members = resolved?.memberDbIds ?? null;
+      if (members && members.length > 0) {
+        groupChain = resolveModelGroupCandidates(members, resolved!.demotedDbIds);
+        if (groupChain.length === 0) {
+          // Distinguish a catalog-disabled model (404 model_not_found, OpenAI
+          // semantics) from one whose providers are present but unusable
+          // (chain-disabled / no key) — the latter is a server-side
+          // configuration gap, so it renders an honest 503.
+          const placeholders = members.map(() => '?').join(',');
+          const anyEnabled = db.prepare(`SELECT 1 FROM models WHERE id IN (${placeholders}) AND enabled = 1 LIMIT 1`).get(...members);
+          if (anyEnabled) {
+            res.status(503).json({
+              error: {
+                message: `Model '${requestedModel}' has no providers with an enabled key. Add a provider API key for it, use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
+                type: 'service_unavailable',
+                code: 'no_providers_configured',
+              },
+              execution_id: requestGroupId,
+            });
+          } else {
+            res.status(404).json({
+              error: {
+                message: `Model '${requestedModel}' is disabled. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
+                type: 'invalid_request_error',
+                code: 'model_not_found',
+              },
+              execution_id: requestGroupId,
+            });
+          }
+          return;
+        }
+        stickyStrategyKey = requestedModel;
+        const sticky = getStickyModel(messages, sessionIdHeader, stickyStrategyKey);
+        // Only prefer the sticky member if it's actually IN this group — passing a
+        // non-member as preferredModelDbId would make routeRequest inject an
+        // off-group model and break strict pinning.
+        preferredModel = (sticky != null && groupChain.some(r => r.model_db_id === sticky)) ? sticky : undefined;
+      } else {
+        // Unify OFF, or an id that isn't in the catalog: legacy single-row pin.
+        const enabled = db.prepare('SELECT id FROM models WHERE model_id = ? AND enabled = 1').get(requestedModel) as { id: number } | undefined;
+        if (enabled) {
+          preferredModel = enabled.id;
+        } else {
+          const disabled = db.prepare('SELECT id FROM models WHERE model_id = ?').get(requestedModel) as { id: number } | undefined;
+          const reason = disabled ? 'is disabled' : 'is not in the catalog';
+          res.status(404).json({
+            error: {
+              message: `Model '${requestedModel}' ${reason}. Use 'auto' (or omit the 'model' field) to auto-route, or call /v1/models for the available list.`,
+              type: 'invalid_request_error',
+              code: 'model_not_found',
+            },
+            execution_id: requestGroupId,
+          });
+          return;
+        }
       }
     }
   } else {

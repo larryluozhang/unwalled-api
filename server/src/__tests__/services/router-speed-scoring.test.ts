@@ -246,6 +246,19 @@ describe('observed speed_rank writeback (#619)', () => {
     expect(speedRankOf('google', 'renamed')).toBe(1);
   });
 
+  it('a directly-updated speed_rank (no override — the audit path) gets overwritten by observed traffic', () => {
+    // The daily audit writes models.speed_rank directly (2026-12-28), not
+    // through model_overrides. That direct write must NOT pin the model the way
+    // an old override key did: the observed-speed writeback (#619) should fold
+    // real traffic back in. Set a rank directly with no override row at all.
+    addModel({ platform: 'google', modelId: 'audited', name: 'Audited', speedRank: 8 });
+    addRequests('google', 'audited', { count: 40, status: 'success', outTokens: 4000, latencyMs: 1000, ttfbMs: 100 });
+
+    refreshStatsCache(getDb(), true);
+    expect(writeObservedSpeedRanks(getDb())).toBe(1);
+    expect(speedRankOf('google', 'audited')).toBe(1);
+  });
+
   it('is idempotent — a second pass writes nothing', () => {
     addModel({ platform: 'google', modelId: 'steady', name: 'Steady', speedRank: 9 });
     addRequests('google', 'steady', { count: 40, status: 'success', outTokens: 4000, latencyMs: 1000, ttfbMs: 100 });
