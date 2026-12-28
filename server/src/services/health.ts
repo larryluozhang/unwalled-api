@@ -82,6 +82,59 @@ function authBackoffMsFor(count: number): number {
   return AUTH_BACKOFF_STEPS_MS[Math.min(count, AUTH_BACKOFF_STEPS_MS.length) - 1] ?? last;
 }
 
+// ── Consecutive transport-error streak ───────────────────────────────────────
+// A transport error (DNS / timeout / TLS) says nothing about the credential, so
+// one must not demote a key — see the catch block in checkKeyHealth. But that
+// rule has no ceiling: an endpoint that is gone entirely (a retired local
+// service, a deleted port forward) keeps its row at 'healthy' forever, because
+// the scheduled pass is its only probe and it never changes the verdict. This
+// tracker caps the streak so a dead endpoint eventually leaves rotation.
+//
+// Calibration from production (8 days of server_logs, 33 keys): ordinary keys
+// top out at 8 consecutive transport failures over ~0.7h, while a genuinely
+// dead endpoint (key 43, retired local port) reached 266 failures over 23.9h and
+// a hung sidecar (key 35) 101 over 8.9h. A streak is capped at either 12
+// consecutive failures OR a 2-hour span, whichever comes first.
+//
+// A gap larger than TRANSPORT_STREAK_GAP_MS starts a new streak: a failure now
+// after a long healthy stretch is new evidence, not an extension of an old
+// incident. With the 5-minute pass cadence this only matters if the gateway was
+// down or the key sat out several passes.
+export const TRANSPORT_FAILURE_STREAK_MAX = positiveIntEnv(process.env.TRANSPORT_FAILURE_STREAK_MAX, 12);
+export const TRANSPORT_FAILURE_STREAK_MAX_SPAN_MS = 2 * 60 * 60 * 1000;
+export const TRANSPORT_STREAK_GAP_MS = 30 * 60 * 1000;
+
+export interface TransportStreakState {
+  count: number;
+  startedAtMs: number;
+  lastAtMs: number;
+}
+
+/** Fold a new transport failure into the streak on the row. Returns the next
+ *  state; a gap beyond TRANSPORT_STREAK_GAP_MS restarts the streak. */
+export function nextTransportStreak(
+  prev: { count?: number | null; startedAtMs?: number | null; lastAtMs?: number | null } | undefined,
+  nowMs: number,
+): TransportStreakState {
+  const count = prev?.count ?? 0;
+  const startedAtMs = prev?.startedAtMs ?? null;
+  const lastAtMs = prev?.lastAtMs ?? null;
+  const continues =
+    count > 0 && startedAtMs != null && lastAtMs != null && (nowMs - lastAtMs) <= TRANSPORT_STREAK_GAP_MS;
+  return {
+    count: continues ? count + 1 : 1,
+    startedAtMs: continues ? startedAtMs : nowMs,
+    lastAtMs: nowMs,
+  };
+}
+
+function transportStreakExceeded(streak: TransportStreakState): boolean {
+  return (
+    streak.count >= TRANSPORT_FAILURE_STREAK_MAX ||
+    (streak.lastAtMs - streak.startedAtMs) >= TRANSPORT_FAILURE_STREAK_MAX_SPAN_MS
+  );
+}
+
 export async function checkKeyHealth(keyId: number, opts: { now?: () => number } = {}): Promise<KeyStatus> {
   const db = getDb();
   const row = db.prepare('SELECT * FROM api_keys WHERE id = ?').get(keyId) as any;
@@ -121,7 +174,9 @@ export async function checkKeyHealth(keyId: number, opts: { now?: () => number }
       // and the backoff window so the key is probed normally again.
       db.prepare(`
         UPDATE api_keys SET status = 'healthy', last_health_error = NULL,
-               last_checked_at = datetime('now'), auth_failure_count = 0, auth_backoff_until_ms = NULL
+               last_checked_at = datetime('now'), auth_failure_count = 0, auth_backoff_until_ms = NULL,
+               transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+               transport_last_failure_at_ms = NULL
         WHERE id = ?
       `).run(keyId);
       return status;
@@ -133,7 +188,9 @@ export async function checkKeyHealth(keyId: number, opts: { now?: () => number }
     const count = (row.auth_failure_count ?? 0) + 1;
     db.prepare(`
       UPDATE api_keys SET status = 'invalid', last_health_error = ?,
-             last_checked_at = datetime('now'), auth_failure_count = ?, auth_backoff_until_ms = ?
+             last_checked_at = datetime('now'), auth_failure_count = ?, auth_backoff_until_ms = ?,
+             transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+             transport_last_failure_at_ms = NULL
       WHERE id = ?
     `).run(lastError, count, now() + authBackoffMsFor(count), keyId);
 
@@ -147,29 +204,62 @@ export async function checkKeyHealth(keyId: number, opts: { now?: () => number }
     return status;
   } catch (err: any) {
     // Transport errors (DNS/timeout/TLS) — provider unreachable, not necessarily
-    // a bad key. Mark status='error' but do NOT step up the auth backoff ladder —
-    // backoff is reserved for confirmed 401/403 (returned by validateKey as false).
+    // a bad key. Do NOT step up the auth backoff ladder — that is reserved for
+    // confirmed 401/403 (returned by validateKey as false).
+    //
+    // A single transport error must not demote the key: demoting here would take
+    // every key on that provider out of rotation on one flaky DNS lookup. Record
+    // the diagnostic and the timestamp; leave the verdict to a probe that
+    // actually reached the provider. The streak tracker below is the ceiling —
+    // an endpoint that stays gone is demoted to 'error' once it crosses the
+    // count or span limit, so a dead key cannot stay "healthy" forever.
     // Include platform + base_url so a flapping CloudFront edge or DNS failure is
     // attributable to the responsible provider in one log read. The leading
     // "[Health] Key N (" prefix is preserved so the 12-hourly crash watchdog
     // (cron bff5ae167d28) that scrapes /tmp/freellmapi.log for these lines
     // continues to match unchanged.
     const lastError = sanitizeProviderErrorMessage(err?.message ?? err);
+    // Row may be a stub without the new columns (older fixtures/paths): read the
+    // persisted streak from the live row so a restart does not forget it.
+    const streakRow = db.prepare(
+      'SELECT transport_failure_count, transport_streak_started_at_ms, transport_last_failure_at_ms FROM api_keys WHERE id = ?',
+    ).get(keyId) as
+      | { transport_failure_count: number | null; transport_streak_started_at_ms: number | null; transport_last_failure_at_ms: number | null }
+      | undefined;
+    const streak = nextTransportStreak(
+      streakRow == null
+        ? undefined
+        : {
+            count: streakRow.transport_failure_count,
+            startedAtMs: streakRow.transport_streak_started_at_ms,
+            lastAtMs: streakRow.transport_last_failure_at_ms,
+          },
+      now(),
+    );
+    const demote = transportStreakExceeded(streak);
+    const status: KeyStatus = demote ? 'error' : (row.status as KeyStatus);
     console.error(
       `[Health] Key ${keyId} (${row.platform}, base=${row.base_url ?? 'default'}) ` +
-      `transport error: ${lastError} — status preserved as '${row.status}'`,
+      `transport error: ${lastError} — status preserved as '${row.status}'` +
+      (demote ? ` (streak ${streak.count} over ${Math.round((streak.lastAtMs - streak.startedAtMs) / 60000)}m — now 'error')` : ''),
     );
-    // Do NOT write status='error'. selectKeyForModel only considers keys with
-    // status IN ('healthy','unknown'), so demoting here silently removes the
-    // key's capacity for up to a full check interval — and a transport error is
-    // evidence about the network, not about the key. One flaky DNS lookup, a
-    // laptop suspended for thirty seconds, or a provider edge outage would take
-    // every key on that provider out of rotation at once. Record the diagnostic
-    // and the timestamp; leave the verdict to a probe that actually reached the
-    // provider. Confirmed 401/403 (the isValid=false path above) still demotes.
-    db.prepare("UPDATE api_keys SET last_health_error = ?, last_checked_at = datetime('now') WHERE id = ?")
-      .run(lastError, keyId);
-    return row.status as KeyStatus;
+    if (demote) {
+      db.prepare(`
+        UPDATE api_keys SET status = 'error', last_health_error = ?,
+               last_checked_at = datetime('now'),
+               transport_failure_count = ?, transport_streak_started_at_ms = ?,
+               transport_last_failure_at_ms = ?
+        WHERE id = ?
+      `).run(lastError, streak.count, streak.startedAtMs, streak.lastAtMs, keyId);
+    } else {
+      db.prepare(`
+        UPDATE api_keys SET last_health_error = ?, last_checked_at = datetime('now'),
+               transport_failure_count = ?, transport_streak_started_at_ms = ?,
+               transport_last_failure_at_ms = ?
+        WHERE id = ?
+      `).run(lastError, streak.count, streak.startedAtMs, streak.lastAtMs, keyId);
+    }
+    return status;
   }
 }
 
@@ -236,7 +326,9 @@ export function markKeyHealthyFromRequest(keyId: number): void {
     getDb()
       .prepare(`
         UPDATE api_keys SET status = 'healthy', last_health_error = NULL,
-               auth_failure_count = 0, auth_backoff_until_ms = NULL
+               auth_failure_count = 0, auth_backoff_until_ms = NULL,
+               transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+               transport_last_failure_at_ms = NULL
         WHERE id = ? AND status = 'error'
       `)
       .run(keyId);
@@ -244,6 +336,15 @@ export function markKeyHealthyFromRequest(keyId: number): void {
     // at 'invalid' whose traffic just succeeded) so the next pass re-probes it.
     getDb()
       .prepare('UPDATE api_keys SET auth_failure_count = 0, auth_backoff_until_ms = NULL WHERE id = ? AND auth_failure_count != 0')
+      .run(keyId);
+    // A serving key is proof the endpoint is reachable again: clear any
+    // in-progress transport streak so the next health pass starts clean.
+    getDb()
+      .prepare(`
+        UPDATE api_keys SET transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+               transport_last_failure_at_ms = NULL
+        WHERE id = ? AND transport_failure_count != 0
+      `)
       .run(keyId);
   } catch {
     // Never let health bookkeeping break a request that already succeeded.

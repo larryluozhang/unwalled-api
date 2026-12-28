@@ -206,6 +206,31 @@ describe('Keys API', () => {
     expect(keys[0].label).toBe('Production key');
   });
 
+  it('PATCH /api/keys/:id clears an in-progress transport streak when re-enabling', async () => {
+    const { body: created } = await request(app, 'POST', '/api/keys', {
+      platform: 'groq',
+      key: 'gsk_test123456789',
+    });
+    getDb().prepare(`
+      UPDATE api_keys SET enabled = 0, status = 'error',
+             transport_failure_count = 12,
+             transport_streak_started_at_ms = 1000, transport_last_failure_at_ms = 2000
+      WHERE id = ?
+    `).run(created.id);
+
+    const { status } = await request(app, 'PATCH', `/api/keys/${created.id}`, { enabled: true });
+
+    expect(status).toBe(200);
+    const row = getDb().prepare(`
+      SELECT enabled, transport_failure_count, transport_streak_started_at_ms, transport_last_failure_at_ms
+      FROM api_keys WHERE id = ?
+    `).get(created.id) as any;
+    expect(row.enabled).toBe(1);
+    expect(row.transport_failure_count).toBe(0);
+    expect(row.transport_streak_started_at_ms).toBeNull();
+    expect(row.transport_last_failure_at_ms).toBeNull();
+  });
+
   it('PATCH /api/keys/:id updates both enabled and label', async () => {
     const { body: created } = await request(app, 'POST', '/api/keys', {
       platform: 'groq',

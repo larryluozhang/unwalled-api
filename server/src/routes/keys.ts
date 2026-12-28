@@ -576,7 +576,12 @@ keysRouter.post('/', async (req: Request, res: Response) => {
   if (isKeyless) {
     const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? LIMIT 1').get(platform) as { id: number } | undefined;
     if (existing) {
-      db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+      db.prepare(`
+        UPDATE api_keys SET enabled = 1, status = 'unknown',
+               transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+               transport_last_failure_at_ms = NULL
+        WHERE id = ?
+      `).run(existing.id);
       res.status(200).json({
         id: existing.id,
         platform,
@@ -1588,7 +1593,14 @@ keysRouter.patch('/platform/:platform', (req: Request, res: Response) => {
   }
 
   const db = getDb();
-  const result = db.prepare('UPDATE api_keys SET enabled = ? WHERE platform = ?').run(enabled ? 1 : 0, platform);
+  const result = enabled
+    ? db.prepare(`
+        UPDATE api_keys SET enabled = 1,
+               transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+               transport_last_failure_at_ms = NULL
+        WHERE platform = ?
+      `).run(platform)
+    : db.prepare('UPDATE api_keys SET enabled = 0 WHERE platform = ?').run(platform);
 
   res.json({ success: true, enabled, updatedKeys: result.changes });
 });
@@ -1614,6 +1626,16 @@ keysRouter.patch('/:id', (req: Request, res: Response) => {
   if (enabled !== undefined) {
     updates.push('enabled = ?');
     values.push(enabled ? 1 : 0);
+    if (enabled) {
+      // Re-enabling an operator-benched key is a fresh start: drop any
+      // in-progress transport streak so the first probe after the fix does not
+      // immediately re-demote on the old count.
+      updates.push(
+        'transport_failure_count = 0',
+        'transport_streak_started_at_ms = NULL',
+        'transport_last_failure_at_ms = NULL',
+      );
+    }
   }
   if (label !== undefined) {
     updates.push('label = ?');

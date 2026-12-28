@@ -125,7 +125,9 @@ export function resolveCustomEndpointKey(
     db.prepare(`
       UPDATE api_keys
          SET label = COALESCE(?, label), encrypted_key = ?, iv = ?, auth_tag = ?,
-             status = 'unknown', enabled = 1
+             status = 'unknown', enabled = 1,
+             transport_failure_count = 0, transport_streak_started_at_ms = NULL,
+             transport_last_failure_at_ms = NULL
        WHERE id = ?
     `).run(label ?? null, encrypted, iv, authTag, target.id);
     return { keyId: target.id, storedKey: providedKey, created: false };
