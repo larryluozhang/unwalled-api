@@ -229,6 +229,14 @@ export abstract class BaseProvider {
    * the platform "configured", and the provider omits the Authorization header
    * on outgoing requests. Defaults to false; set by subclasses. */
   keyless = false;
+  /** The provider's OpenAI-style `GET .../models` catalog URL, when it has a
+   * fixed one (OpenAICompatProvider and its subclasses derive it from baseUrl;
+   * dedicated adapters override it or leave it undefined). Read by
+   * providers/index.ts defaultModelsUrlFor so a newly registered platform gets
+   * model-audit discovery without any hand-maintained URL map. */
+  get modelsUrl(): string | undefined {
+    return undefined;
+  }
 
   abstract chatCompletion(
     apiKey: string,

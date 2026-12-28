@@ -33,6 +33,11 @@ export class CohereProvider extends BaseProvider {
   readonly platform = 'cohere' as const;
   readonly name = 'Cohere';
 
+  /** Cohere's OpenAI-compatibility catalog (validateKey uses the same route). */
+  override get modelsUrl(): string {
+    return `${API_BASE}/models`;
+  }
+
   async chatCompletion(
     apiKey: string,
     messages: ChatMessage[],

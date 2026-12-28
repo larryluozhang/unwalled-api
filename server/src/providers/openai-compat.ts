@@ -59,7 +59,10 @@ export function isMoonshotEndpoint(baseUrl: string): boolean {
 export class OpenAICompatProvider extends BaseProvider {
   readonly platform: Platform;
   readonly name: string;
-  private readonly baseUrl: string;
+  /** Fixed upstream base URL. Public so the registry can derive the model
+   * catalog route for any OpenAI-compatible platform (providers/index.ts
+   * defaultModelsUrlFor). */
+  readonly baseUrl: string;
   private readonly extraHeaders: Record<string, string>;
   private readonly validateUrl?: string;
   /** Per-provider HTTP timeout override. OpenAI-compatible gateways often buffer
@@ -691,7 +694,7 @@ export class OpenAICompatProvider extends BaseProvider {
   }
 
   /** This provider's OpenAI-style model catalog URL. */
-  get modelsUrl(): string {
+  override get modelsUrl(): string {
     return `${this.baseUrl}/models`;
   }
 

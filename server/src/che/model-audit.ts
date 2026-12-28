@@ -15,6 +15,8 @@
  */
 import { getDb, getUnifiedApiKey, initDb } from '../db/index.js';
 import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './audit-settings.js';
+import { defaultModelsUrlFor, discoveryExclusionReason, modelsAuthToken } from '../providers/index.js';
+import { PRICE_GATED_PLATFORMS, candidatePaidVerdict } from './audit-candidate-gate.js';
 import { customModelSeed } from '../services/custom-model-seed.js';
 import { applyModelOverrides, upsertModelOverrides, type ModelOverridePatch } from '../services/model-state.js';
 import { decrypt } from '../lib/crypto.js';
@@ -65,24 +67,18 @@ type Category =
 /** 名称规则秒判付费的模型名模式（命中即不探测不注册） */
 const PAID_NAME_PATTERN = /^Pro\//i;
 
-const DEFAULT_MODELS_URL: Record<string, string> = {
-  google: 'https://generativelanguage.googleapis.com/v1beta/models',
-  groq: 'https://api.groq.com/openai/v1/models',
-  mistral: 'https://api.mistral.ai/v1/models',
-  modelscope: 'https://api-inference.modelscope.cn/v1/models',
-  zhipu: 'https://open.bigmodel.cn/api/paas/v4/models',
-  radeon: 'https://developer.amd.com.cn/radeon/api/v1/models',
-  siliconflow: 'https://api.siliconflow.com/v1/models',
-  'siliconflow-cn': 'https://api.siliconflow.cn/v1/models',
-  volcengine: 'https://ark.cn-beijing.volces.com/api/v3/models',
-  qianfan: 'https://qianfan.baidubce.com/v2/models',
-  xfyun: 'https://spark-api-open.xf-yun.com/v1/models',
-  longcat: 'https://api.longcat.chat/openai/v1/models',
-  moonshot: 'https://api.moonshot.cn/v1/models',
-  cerebras: 'https://api.cerebras.ai/v1/models',
-  // sail 不加：其聊天 API 是 /v1/responses 后台任务制（非 /chat/completions），
-  // 候选直连探测必挂；sail 模型走手工注册+网关路径探测（SailProvider 适配）。
-};
+/**
+ * 发现端点（/models）解析：key 行自带的 base_url → 运行时供应商注册表
+ * （providers/index.ts defaultModelsUrlFor：OpenAI 兼容平台自动取
+ * `<baseUrl>/models`，google/cloudflare 特判，custom/sail 排除）。
+ * 以前这里是手维护的 DEFAULT_MODELS_URL 局部表，没登记的平台每个审计轮都
+ * 「无端点，跳过」（nvidia/agnes/openrouter/routeway/sealion…）。
+ */
+function discoveryModelsUrl(platform: string, keyBaseUrl: string | null, apiKey: string): string | null {
+  const rowUrl = keyBaseUrl && keyBaseUrl !== 'default' ? keyBaseUrl.trim().replace(/\/+$/, '') : '';
+  if (rowUrl) return rowUrl.endsWith('/models') ? rowUrl : `${rowUrl}/models`;
+  return defaultModelsUrlFor(platform, apiKey) ?? null;
+}
 
 type ModelKind = 'chat' | 'embedding' | 'rerank' | 'transcription' | 'tts' | 'ocr' | 'image' | 'video' | 'moderation' | 'realtime';
 
@@ -298,33 +294,32 @@ const SUB_TYPE_DISCOVERY: Record<string, string[]> = {
   'siliconflow-cn': ['type=text&sub_type=chat', 'type=text&sub_type=embedding', 'type=text&sub_type=reranker', 'type=image', 'type=audio'],
 };
 
-async function listRemoteModels(platform: string, baseUrl: string | null, apiKey: string): Promise<string[] | null> {
-  let url = (baseUrl && baseUrl !== 'default' ? baseUrl : DEFAULT_MODELS_URL[platform]) ?? null;
+async function listRemoteModels(platform: string, baseUrl: string | null, apiKey: string): Promise<Array<{ id: string; raw?: Record<string, unknown> }> | null> {
+  const url = discoveryModelsUrl(platform, baseUrl, apiKey);
   if (!url) return null;
-  if (!url.endsWith('/models')) url = `${url.replace(/\/$/, '')}/models`;
   const headers: Record<string, string> = {};
-  if (platform !== 'google') headers.Authorization = `Bearer ${apiKey}`;
+  if (platform !== 'google') headers.Authorization = `Bearer ${modelsAuthToken(platform, apiKey)}`;
 
-  const fetchIds = async (finalUrl: string): Promise<string[]> => {
+  const fetchIds = async (finalUrl: string): Promise<Array<{ id: string; raw?: Record<string, unknown> }>> => {
     const res = await fetch(finalUrl, { headers, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { data?: Array<{ id?: string }>; models?: Array<{ name?: string }> };
-    if (Array.isArray(data.data)) return data.data.map((m) => m.id).filter((x): x is string => Boolean(x));
-    if (Array.isArray(data.models)) return data.models.map((m) => (m.name ?? '').replace(/^models\//, '')).filter(Boolean);
+    if (Array.isArray(data.data)) return data.data.map((m) => ({ id: m.id ?? '', raw: m as Record<string, unknown> })).filter((x) => Boolean(x.id));
+    if (Array.isArray(data.models)) return data.models.map((m) => ({ id: (m.name ?? '').replace(/^models\//, '') })).filter((x) => Boolean(x.id));
     return [];
   };
 
   const subTypes = SUB_TYPE_DISCOVERY[platform];
   if (subTypes) {
-    const all = new Set<string>();
+    const all = new Map<string, { id: string; raw?: Record<string, unknown> }>();
     for (const q of subTypes) {
       try {
-        for (const id of await fetchIds(`${url}?${q}`)) all.add(id);
+        for (const m of await fetchIds(`${url}?${q}`)) all.set(m.id, m);
       } catch (err) {
         console.log(`  (discovery) ${platform} sub_type 抓取失败 [${q}]: ${String(err).slice(0, 80)}`);
       }
     }
-    return [...all];
+    return [...all.values()];
   }
 
   const finalUrl = platform === 'google' ? `${url}?key=${apiKey}` : url;
@@ -438,13 +433,18 @@ async function main(): Promise<void> {
     // /models diff + 候选二级探测（che.9: 耗尽的平台连发现也跳过，别白烧）
     if (depleted) { console.log(`  (discovery) ${platform}: 额度耗尽，候选探测一并跳过`); continue; }
     try {
-      const modelsUrl = (keyRow.base_url && keyRow.base_url !== 'default' ? keyRow.base_url : DEFAULT_MODELS_URL[platform]) ?? null;
-      if (!modelsUrl) { console.log(`  (discovery) ${platform}: 无端点，跳过`); continue; }
+      const modelsUrl = discoveryModelsUrl(platform, keyRow.base_url, apiKey);
+      if (!modelsUrl) {
+        const reason = discoveryExclusionReason(platform);
+        console.log(`  (discovery) ${platform}: 无端点，跳过${reason ? `（${reason}）` : ''}`);
+        continue;
+      }
+      const probeKey = modelsAuthToken(platform, apiKey);
       const remote = await listRemoteModels(platform, keyRow.base_url, apiKey);
       if (remote === null) continue;
       const local = new Set((db.prepare('SELECT model_id FROM models WHERE platform = ?').all(platform) as Array<{ model_id: string }>).map((r) => r.model_id));
-      const remoteSet = new Set(remote);
-      const candidates = remote.filter((m) => !local.has(m));
+      const remoteSet = new Set(remote.map((m) => m.id));
+      const candidates = remote.filter((m) => !local.has(m.id));
       for (const m of enabledModels) {
         if (!remoteSet.has(m)) { record(platform, m, 'missing_upstream', '目录启用但上游列表无'); bump('missing_upstream'); console.log(`  [missing_upstream] ${m}`); }
       }
@@ -462,50 +462,63 @@ async function main(): Promise<void> {
       // che.32: rerank 探测端点（SF/Jina 形态；google 无 rerank 不走这里）
       const rerankUrl = modelsUrl.replace(/\/models$/, '/rerank');
       for (const m of candidates) {
-        record(platform, m, 'new_candidate', '');
+        const id = m.id;
+        record(platform, id, 'new_candidate', '');
         bump('new_candidate');
-        const kind = kindOf(m);
+        const kind = kindOf(id);
+        // 发版前付费风险：/models 带可靠价格字段的平台（openrouter/routeway 等），
+        // 先按远端价格判免费/付费。付费模型绝不探测（探测即扣真实余额），只记
+        // paid_only。免费模型（双 0 或 :free）才继续探测。见 audit-candidate-gate.ts。
+        if (PRICE_GATED_PLATFORMS.has(platform)) {
+          const verdict = candidatePaidVerdict(platform, m.raw ?? {});
+          if (verdict.paid) {
+            record(platform, id, 'paid_only', `价格判付费：${verdict.reason}`);
+            bump('paid_only');
+            console.log(`    [paid_only] ${id} — ${verdict.reason}`);
+            continue;
+          }
+        }
         // che.29: 混售平台付费名规则——Pro/ 前缀直接判付费，不探测不注册（探测即烧钱）
-        if (PAID_MIXED_PLATFORMS.has(platform) && PAID_NAME_PATTERN.test(m)) {
-          record(platform, m, 'paid_only', 'Pro/ 前缀付费模型，名称规则判付费（候补区不探测）');
+        if (PAID_MIXED_PLATFORMS.has(platform) && PAID_NAME_PATTERN.test(id)) {
+          record(platform, id, 'paid_only', 'Pro/ 前缀付费模型，名称规则判付费（候补区不探测）');
           bump('paid_only');
-          console.log(`    [paid_only] ${m} — 名称规则判付费，跳过`);
+          console.log(`    [paid_only] ${id} — 名称规则判付费，跳过`);
           continue;
         }
         if (kind !== 'chat' && kind !== 'embedding' && kind !== 'transcription' && kind !== 'rerank') {
-          record(platform, m, 'skipped', `非 chat 类型(${kind})，v5 暂不探测`);
+          record(platform, id, 'skipped', `非 chat 类型(${kind})，v5 暂不探测`);
           bump('skipped');
-          console.log(`    [skipped] ${m} (${kind})`);
+          console.log(`    [skipped] ${id} (${kind})`);
           continue;
         }
         const r = kind === 'embedding'
-          ? await probeEmbedding(embedUrl, apiKey, m)
+          ? await probeEmbedding(embedUrl, probeKey, id)
           : kind === 'rerank'
-            ? await probeRerank(rerankUrl, apiKey, m)
+            ? await probeRerank(rerankUrl, probeKey, id)
             : kind === 'transcription'
-              ? await probeTranscription(asrUrl, apiKey, m)
-              : await probeCandidateDirect(chatUrl, apiKey, m);
-        record(platform, m, r.category, r.detail, r.latencyMs);
+              ? await probeTranscription(asrUrl, probeKey, id)
+              : await probeCandidateDirect(chatUrl, probeKey, id);
+        record(platform, id, r.category, r.detail, r.latencyMs);
         bump(r.category);
         const eligible = r.category === 'eligible_ok' || r.category === 'eligible_congested';
-        console.log(`    [${r.category}] ${m} (${kind})${eligible ? ' ← 可注册' : ''}`);
+        console.log(`    [${r.category}] ${id} (${kind})${eligible ? ' ← 可注册' : ''}`);
         if (WRITE && eligible) {
           if (kind === 'rerank') {
             if (!RERANK_ADAPTERS.has(platform)) {
-              record(platform, m, 'skipped', `上游无 ${platform} 的 rerank 适配器，不注册`);
+              record(platform, id, 'skipped', `上游无 ${platform} 的 rerank 适配器，不注册`);
               bump('skipped');
-              console.log(`    [skipped] ${m} — 上游无 rerank 适配器`);
+              console.log(`    [skipped] ${id} — 上游无 rerank 适配器`);
               continue;
             }
-            const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM rerank_models WHERE family = ?').get(m) as { v: number }).v;
+            const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM rerank_models WHERE family = ?').get(id) as { v: number }).v;
             const res = db.prepare(`INSERT OR IGNORE INTO rerank_models (family, platform, model_id, display_name, priority, enabled, quota_label, key_id)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-              .run(m, platform, m, `${m} (${platform}, che-audit)`, prio,
+              .run(id, platform, id, `${id} (${platform}, che-audit)`, prio,
                 quarantine ? 0 : 1,
                 quarantine ? 'che-audit quarantine 待定性' : 'che-audit discovered',
                 keyRow.id);
             if (res.changes > 0) {
-              record(platform, m, quarantine ? 'quarantined' : 'registered', `rerank_models id=${res.lastInsertRowid}${quarantine ? '（候补区）' : ''}`);
+              record(platform, id, quarantine ? 'quarantined' : 'registered', `rerank_models id=${res.lastInsertRowid}${quarantine ? '（候补区）' : ''}`);
               bump(quarantine ? 'quarantined' : 'registered');
               changes++;
             }
@@ -513,21 +526,21 @@ async function main(): Promise<void> {
           }
           if (kind === 'embedding') {
             if (!EMBEDDING_ADAPTERS.has(platform)) {
-              record(platform, m, 'skipped', `上游无 ${platform} 的 embeddings 适配器，不注册`);
+              record(platform, id, 'skipped', `上游无 ${platform} 的 embeddings 适配器，不注册`);
               bump('skipped');
-              console.log(`    [skipped] ${m} — 上游无 embeddings 适配器`);
+              console.log(`    [skipped] ${id} — 上游无 embeddings 适配器`);
               continue;
             }
             const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM embedding_models').get() as { v: number }).v;
             const dims = 'dimensions' in r && typeof r.dimensions === 'number' ? r.dimensions : 0;
             const res = db.prepare(`INSERT OR IGNORE INTO embedding_models (family, platform, model_id, display_name, dimensions, max_input_tokens, priority, enabled, quota_label, key_id)
               VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`)
-              .run(m, platform, m, `${m} (${platform}, che-audit)`, dims || 1024, prio,
+              .run(id, platform, id, `${id} (${platform}, che-audit)`, dims || 1024, prio,
                 quarantine ? 0 : 1,
                 quarantine ? 'che-audit quarantine 待定性' : 'che-audit discovered',
                 keyRow.id);
             if (res.changes > 0) {
-              record(platform, m, quarantine ? 'quarantined' : 'registered', `embedding_models id=${res.lastInsertRowid} dims=${dims}${quarantine ? '（候补区）' : ''}`);
+              record(platform, id, quarantine ? 'quarantined' : 'registered', `embedding_models id=${res.lastInsertRowid} dims=${dims}${quarantine ? '（候补区）' : ''}`);
               bump(quarantine ? 'quarantined' : 'registered');
               changes++;
             }
@@ -535,20 +548,20 @@ async function main(): Promise<void> {
           }
           if (kind === 'transcription') {
             if (!MEDIA_ADAPTERS.has(platform)) {
-              record(platform, m, 'skipped', `上游无 ${platform} 的 audio 适配器，不注册`);
+              record(platform, id, 'skipped', `上游无 ${platform} 的 audio 适配器，不注册`);
               bump('skipped');
-              console.log(`    [skipped] ${m} — 上游无 audio 适配器`);
+              console.log(`    [skipped] ${id} — 上游无 audio 适配器`);
               continue;
             }
             const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM media_models').get() as { v: number }).v;
             const res = db.prepare(`INSERT OR IGNORE INTO media_models (platform, model_id, display_name, modality, priority, enabled, quota_label, key_id)
               VALUES (?, ?, ?, 'transcription', ?, ?, ?, ?)`)
-              .run(platform, m, `${m} (${platform}, che-audit)`, prio,
+              .run(platform, id, `${id} (${platform}, che-audit)`, prio,
                 quarantine ? 0 : 1,
                 quarantine ? 'che-audit quarantine 待定性' : 'che-audit discovered',
                 keyRow.id);
             if (res.changes > 0) {
-              record(platform, m, quarantine ? 'quarantined' : 'registered', `media_models id=${res.lastInsertRowid} modality=transcription${quarantine ? '（候补区）' : ''}`);
+              record(platform, id, quarantine ? 'quarantined' : 'registered', `media_models id=${res.lastInsertRowid} modality=transcription${quarantine ? '（候补区）' : ''}`);
               bump(quarantine ? 'quarantined' : 'registered');
               changes++;
             }
@@ -563,7 +576,7 @@ async function main(): Promise<void> {
             monthly_token_budget, context_window, enabled, supports_vision, key_id, supports_tools,
             paid_input_per_m, paid_output_per_m, size_label, source, endpoint_scope)
             VALUES (?, ?, ?, ?, ?, ?, 131072, ?, 0, ?, 0, 0, 0, ?, 'custom', '')`)
-            .run(platform, m, `${m} (${platform}, che-audit)`, ir, sr,
+            .run(platform, id, `${id} (${platform}, che-audit)`, ir, sr,
               quarantine ? 'che-audit quarantine 待定性' : 'che-audit discovered (unverified quota)',
               quarantine ? 0 : 1, keyRow.id, seed.sizeLabel);
           if (res.changes > 0) {
@@ -571,7 +584,7 @@ async function main(): Promise<void> {
               const prio = (db.prepare('SELECT COALESCE(MAX(priority),0)+1 AS v FROM fallback_config').get() as { v: number }).v;
               db.prepare('INSERT INTO fallback_config (model_db_id, priority, enabled) VALUES (?, ?, 1)').run(res.lastInsertRowid, prio);
             }
-            record(platform, m, quarantine ? 'quarantined' : 'registered',
+            record(platform, id, quarantine ? 'quarantined' : 'registered',
               `models id=${res.lastInsertRowid}${quarantine ? '（候补区：不进链不探测，定性后人工启用）' : ''}`);
             bump(quarantine ? 'quarantined' : 'registered');
             changes++;

@@ -623,3 +623,84 @@ export function getAllProviders(): BaseProvider[] {
 export function hasProvider(platform: Platform): boolean {
   return providers.has(platform);
 }
+
+/**
+ * Providers whose model catalog cannot be discovered — or whose discovery would
+ * be useless — with a reason (logged by model-audit).
+ *  - custom: the base URL lives on each api_keys row; handled by per-key
+ *    discovery (services/model-discovery.ts).
+ *  - sail: its stable chat API is /v1/responses (background jobs), not
+ *    /chat/completions. /models exists (validateKey uses it), but the audit's
+ *    candidate probe POSTs /chat/completions, which Sail rejects — every
+ *    candidate would be probed and fail. Sail models are registered by hand and
+ *    discovered through the gateway's SailProvider adapter instead.
+ *  - bai / anyapi / reka: /models requires a key (401 keyless, live-verified
+ *    2026-12) and none of these exposes pricing metadata; billing notes in the
+ *    registry say bai is a one-time 0-credit promo, anyapi is free-tier capped
+ *    and reka is a recurring monthly credit grant — none safely discoverable.
+ *  - (cloudflare is NOT excluded: it keeps the account-scoped URL from
+ *    cloudflareModelsUrl, and is default-off in audit-settings'
+ *    PAID_MIXED_PLATFORMS because Workers AI Neurons billing can't be read
+ *    from the catalog.)
+ */
+const DISCOVERY_EXCLUSIONS: Partial<Record<Platform, string>> = {
+  custom: '自定义端点按 key 配置 base_url，由单 key 模型发现处理',
+  sail: '聊天 API 是 /v1/responses 后台任务制（非 /chat/completions），候选直连探测必挂',
+  bai: '限时 0-credit 促销平台，/models 需认证且无价格字段（401 实查），不自动发现',
+  anyapi: '/models 需认证（401 实查）且无价格字段，免费档按 100K tokens/day 封顶，不自动发现',
+  reka: '/models 需认证（401 实查）且无价格字段，免费是月度赠金，不自动发现',
+};
+
+/** Google Gemini's native model catalog (ids stripped of the `models/` prefix,
+ *  auth via `?key=` or `x-goog-api-key`). */
+const GOOGLE_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+/**
+ * Cloudflare Workers AI's OpenAI-compatible model list. The endpoint is
+ * account-scoped and the key is `account_id:api_token`; the request bearer is
+ * the token part only (same split CloudflareProvider.parseKey does for chat) —
+ * model-audit sends that bearer via modelsAuthToken instead of the raw
+ * `account:token` pair.
+ */
+function cloudflareModelsUrl(apiKey?: string): string | undefined {
+  const accountId = apiKey?.split(':')[0]?.trim();
+  if (!accountId) return undefined;
+  return `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/models`;
+}
+
+/**
+ * The models list URL for a platform, derived from the provider registry so a
+ * newly registered OpenAI-compatible provider gets model-audit discovery
+ * automatically (its baseUrl + '/models') with no hand-maintained URL map.
+ *
+ * Precedence: DISCOVERY_EXCLUSIONS → per-platform override (google, cloudflare)
+ * → the registered provider's own `modelsUrl` (OpenAICompatProvider and its
+ * subclasses, plus AI Horde) → undefined. For `custom` the result is undefined:
+ * its base URL lives on the calling api_keys row (model-audit passes that row's
+ * base_url first), so callers fall back to their own per-key URL.
+ */
+export function defaultModelsUrlFor(platform: Platform | string, apiKey?: string): string | undefined {
+  if (platform in DISCOVERY_EXCLUSIONS) return undefined;
+  if (platform === 'google') return GOOGLE_MODELS_URL;
+  if (platform === 'cloudflare') return cloudflareModelsUrl(apiKey);
+  const provider = providers.get(platform as Platform);
+  const url = provider?.modelsUrl;
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : undefined;
+}
+
+export function discoveryExclusionReason(platform: Platform | string): string | undefined {
+  return DISCOVERY_EXCLUSIONS[platform as Platform];
+}
+
+/**
+ * The bearer a platform's `/models` and direct candidate probes expect.
+ * Most platforms want the stored key verbatim; Cloudflare's key is
+ * `account_id:api_token` but its API authenticates with the token part only.
+ */
+export function modelsAuthToken(platform: Platform | string, apiKey: string): string {
+  if (platform === 'cloudflare') {
+    const sep = apiKey.indexOf(':');
+    return sep === -1 ? apiKey : apiKey.slice(sep + 1);
+  }
+  return apiKey;
+}
