@@ -50,6 +50,7 @@ import * as compressionMessageLedger from '../migrations/20261221_000001_compres
 import * as keyTransportFailureStreak from '../migrations/20261224_000001_key_transport_failure_streak.js';
 import * as modelThinkEfforts from '../migrations/20261224_000002_model_think_efforts.js';
 import * as stripAuditSpeedRank from '../migrations/20261228_000001_strip_audit_speed_rank.js';
+import * as disableAutoAliasModels from '../migrations/20261229_000001_disable_auto_alias_models.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -112,6 +113,7 @@ export const COMPRESSION_MESSAGE_LEDGER_FILENAME = '20261221_000001_compression_
 export const KEY_TRANSPORT_FAILURE_STREAK_FILENAME = '20261224_000001_key_transport_failure_streak.ts';
 export const MODEL_THINK_EFFORTS_FILENAME = '20261224_000002_model_think_efforts.ts';
 export const STRIP_AUDIT_SPEED_RANK_FILENAME = '20261228_000001_strip_audit_speed_rank.ts';
+export const DISABLE_AUTO_ALIAS_MODELS_FILENAME = '20261229_000001_disable_auto_alias_models.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -165,4 +167,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: KEY_TRANSPORT_FAILURE_STREAK_FILENAME, module: keyTransportFailureStreak },
   { filename: MODEL_THINK_EFFORTS_FILENAME, module: modelThinkEfforts },
   { filename: STRIP_AUDIT_SPEED_RANK_FILENAME, module: stripAuditSpeedRank },
+  { filename: DISABLE_AUTO_ALIAS_MODELS_FILENAME, module: disableAutoAliasModels },
 ];

@@ -42,6 +42,7 @@ const COMPRESSION_MESSAGE_LEDGER_FILENAME = '20261221_000001_compression_message
 const KEY_TRANSPORT_FAILURE_STREAK_FILENAME = '20261224_000001_key_transport_failure_streak.ts';
 const MODEL_THINK_EFFORTS_FILENAME = '20261224_000002_model_think_efforts.ts';
 const STRIP_AUDIT_SPEED_RANK_FILENAME = '20261228_000001_strip_audit_speed_rank.ts';
+const DISABLE_AUTO_ALIAS_MODELS_FILENAME = '20261229_000001_disable_auto_alias_models.ts';
 
 interface SchemaRow {
   type: string;
@@ -143,6 +144,7 @@ describe('migration round trip', () => {
         KEY_TRANSPORT_FAILURE_STREAK_FILENAME,
         MODEL_THINK_EFFORTS_FILENAME,
         STRIP_AUDIT_SPEED_RANK_FILENAME,
+        DISABLE_AUTO_ALIAS_MODELS_FILENAME,
       ]);
     } finally {
       db.close();
@@ -207,6 +209,18 @@ describe('migration round trip', () => {
       db.prepare(`
         INSERT INTO che_model_audit (run_at, platform, model_id, category, detail)
         VALUES ('2026-12-25T00:00:00.000Z', 'groq', 'roundtrip-probed', 'speed_ranked', 'rank=12 @ 900ms')
+      `).run();
+
+      // The `:auto` alias migration (2026-12-29): up() disables a modelscope
+      // `:auto` row whose base-name sibling exists; down() re-enables it. Seed
+      // the pair in its post-up state (alias already disabled) so the round trip
+      // exercises down (alias re-enabled) and up (alias disabled again). A lone
+      // `:auto` row with no base sibling stays enabled in both directions.
+      db.prepare(`
+        INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, enabled)
+        VALUES ('modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1017', 'base', 1, 1, 1),
+               ('modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1017:auto', 'alias', 1, 1, 0),
+               ('modelscope', 'Qwen/Qwen4-35B-A3B:auto', 'lone-alias', 1, 1, 1)
       `).run();
 
       const fullState = snapshotAppState(db);

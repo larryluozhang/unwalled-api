@@ -18,6 +18,7 @@ import { isAuditEnabled, isPlatformAuditEnabled, PAID_MIXED_PLATFORMS } from './
 import { defaultModelsUrlFor, discoveryExclusionReason, modelsAuthToken } from '../providers/index.js';
 import { PRICE_GATED_PLATFORMS, candidatePaidVerdict } from './audit-candidate-gate.js';
 import { kindOf } from './audit-model-kind.js';
+import { shouldSkipAutoAlias, stripAutoSuffix } from './audit-model-alias.js';
 import { customModelSeed } from '../services/custom-model-seed.js';
 import { applyModelOverrides, upsertModelOverrides, type ModelOverridePatch } from '../services/model-state.js';
 import { decrypt } from '../lib/crypto.js';
@@ -424,6 +425,13 @@ async function main(): Promise<void> {
       const local = new Set((db.prepare('SELECT model_id FROM models WHERE platform = ?').all(platform) as Array<{ model_id: string }>).map((r) => r.model_id));
       const remoteSet = new Set(remote.map((m) => m.id));
       const candidates = remote.filter((m) => !local.has(m.id));
+      // ModelScope 的 `:auto` 别名：同一模型同时返回基础名与 `:auto` 后缀名，
+      // 走同一个账号级魔粒额度池。若该候选的基础名（去 `:auto`）在本批 remote
+      // 或本地 models 已存在，说明它是基础模型的重复别名，跳过探测（烧双份
+      // 额度）。仅当基础名不存在（该模型只有 `:auto` 形态）才照常探测。
+      const presentBaseIds = new Set<string>();
+      for (const r of remote) presentBaseIds.add(stripAutoSuffix(r.id));
+      for (const l of local) presentBaseIds.add(stripAutoSuffix(l));
       for (const m of enabledModels) {
         if (!remoteSet.has(m)) { record(platform, m, 'missing_upstream', '目录启用但上游列表无'); bump('missing_upstream'); console.log(`  [missing_upstream] ${m}`); }
       }
@@ -444,6 +452,14 @@ async function main(): Promise<void> {
         const id = m.id;
         record(platform, id, 'new_candidate', '');
         bump('new_candidate');
+        // ModelScope `:auto` 别名去重：候选以 `:auto` 结尾且存在基础名兄弟
+        // （上游本批或本地已登记）→ 跳过，不探测不注册，避免烧双份额度。
+        if (shouldSkipAutoAlias(id, presentBaseIds.has(stripAutoSuffix(id)))) {
+          record(platform, id, 'skipped', `:auto 别名，与基础模型 ${stripAutoSuffix(id)} 同额，跳过`);
+          bump('skipped');
+          console.log(`    [skipped] ${id} — :auto 别名，与基础模型 ${stripAutoSuffix(id)} 同额，跳过`);
+          continue;
+        }
         const kind = kindOf(id);
         // 发版前付费风险：/models 带可靠价格字段的平台（openrouter/routeway 等），
         // 先按远端价格判免费/付费。付费模型绝不探测（探测即扣真实余额），只记
