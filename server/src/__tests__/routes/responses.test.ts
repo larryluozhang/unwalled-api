@@ -444,6 +444,127 @@ describe('POST /v1/responses (#96)', () => {
     expect(body.error.type).toBe('invalid_request_error');
     expect(body.error.message).toContain('rejected the request as invalid');
   });
+
+  // ── /v1/responses 用量回填（工单 2026-12-30）───────────────────────────────
+  // 客户端 Responses 公式 inputOther = input_tokens - cached_tokens - cacheCreation，
+  // 旧实现把本地 chars/4 估算写进 usage，工具 schema（1–2 万 token）不在估算里，
+  // 客户端算出负的未缓存 token。修复后：流式请求带 stream_options.include_usage
+  // 向 chat 上游要真实 usage chunk，completed/记账优先用上游真实值。
+
+  it('stream: forwards stream_options.include_usage to the chat provider', async () => {
+    const seenOptions: any[] = [];
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion(_apiKey: string, _messages: any, _modelId: string, options: any) {
+        seenOptions.push(options);
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(200);
+    expect(text).toContain('event: response.completed');
+    expect(seenOptions).toHaveLength(1);
+    expect(seenOptions[0].stream_options).toEqual({ include_usage: true });
+  });
+
+  it('stream: uses the upstream usage chunk for the completed usage (not the chars/4 estimate)', async () => {
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'Hi' }, finish_reason: null }] };
+        // OpenAI 标准的独立 usage chunk（choices 为空）。
+        yield {
+          id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model',
+          choices: [],
+          usage: {
+            prompt_tokens: 48000, completion_tokens: 320, total_tokens: 48320,
+            prompt_tokens_details: { cached_tokens: 28160 },
+            completion_tokens_details: { reasoning_tokens: 100 },
+          },
+        } as unknown as ChatCompletionChunk;
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(200);
+    const completed = text.split('event: response.completed')[1];
+    const payload = JSON.parse(completed.slice(completed.indexOf('{')));
+    const usage = payload.response.usage;
+    expect(usage.input_tokens).toBe(48000);
+    expect(usage.input_tokens_details.cached_tokens).toBe(28160);
+    expect(usage.output_tokens).toBe(320);
+    expect(usage.output_tokens_details.reasoning_tokens).toBe(100);
+    expect(usage.total_tokens).toBe(48320);
+    // 客户端公式 inputOther = 48000 - 28160 必须为正（修前估算 ~8 → 负数）。
+    expect(usage.input_tokens - usage.input_tokens_details.cached_tokens).toBeGreaterThan(0);
+  });
+
+  it('stream: falls back to the local estimate when the upstream sends no usage chunk', async () => {
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'Hello' }, finish_reason: null }] };
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi there', stream: true }, key);
+    expect(status).toBe(200);
+    expect(text).toContain('event: response.completed');
+    const completed = text.split('event: response.completed')[1];
+    const payload = JSON.parse(completed.slice(completed.indexOf('{')));
+    const usage = payload.response.usage;
+    // 无上游 usage → 回退本地估算：'hi there'（含系统/工具包装）的 messageTokens 估算，
+    // 输出 'Hello' = ceil(5/4) = 2。两个值都必须为正且不是 0 占位。
+    expect(usage.input_tokens).toBeGreaterThan(0);
+    expect(usage.output_tokens).toBe(2);
+    expect(usage.total_tokens).toBe(usage.input_tokens + usage.output_tokens);
+  });
+
+  it('stream: estimated gateway usage never overrides the local estimate', async () => {
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() { throw new Error('should not be called'); },
+      async *streamChatCompletion() {
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: { content: 'Hello' }, finish_reason: null }] };
+        // whole-replay / 网关合成 chunk：estimated: true，必须忽略。
+        yield {
+          id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model',
+          choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, estimated: true },
+        } as unknown as ChatCompletionChunk;
+        yield { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'fake-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] };
+      },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: true }, key);
+    expect(status).toBe(200);
+    const completed = text.split('event: response.completed')[1];
+    const payload = JSON.parse(completed.slice(completed.indexOf('{')));
+    // estimated: true 的 usage 不覆盖本地估算——output 仍是 'Hello' 的 chars/4 = 2，
+    // 而不是合成的 1。
+    expect(payload.response.usage.output_tokens).toBe(2);
+  });
+
+  it('non-stream: passes the provider cached_tokens through to the Responses usage', async () => {
+    mockRouteRequest.mockReturnValue(fakeRoute({
+      async chatCompletion() {
+        return {
+          id: 'c', object: 'chat.completion', created: 0, model: 'fake-model',
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10000, completion_tokens: 50, total_tokens: 10050, prompt_tokens_details: { cached_tokens: 4096 } },
+        };
+      },
+      async *streamChatCompletion() { /* unused */ },
+    }));
+
+    const { status, text } = await post(app, '/v1/responses', { input: 'hi', stream: false }, key);
+    expect(status).toBe(200);
+    const body = JSON.parse(text);
+    expect(body.usage.input_tokens_details.cached_tokens).toBe(4096);
+    // 修前 input_tokens 会是上游真实值但 cached 恒 0；一并核对 input_tokens 透传。
+    expect(body.usage.input_tokens).toBe(10000);
+  });
 });
 
 describe('POST /v1/responses pre-commit SSE keepalive', () => {

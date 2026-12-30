@@ -817,7 +817,14 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
       clientAbort.abort(newClientAbortError());
     }
   });
-  const dispatchOpts = { ...completionOpts, signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]) };
+  const dispatchOpts = {
+    ...completionOpts,
+    signal: AbortSignal.any([clientAbort.signal, hedgeAbort.signal]),
+    // 流式 Responses 需要真实 token/cache 用量：让遵循 OpenAI 标准的 chat 上游
+    // 下发最终 usage chunk。若调用方（内部经 proxy 转发时）已指定 stream_options，
+    // 尊重调用方设置，不覆盖。
+    stream_options: (completionOpts as any)?.stream_options ?? { include_usage: true },
+  };
 
   // Stream bookkeeping (used only when stream === true). `streamStarted` is the
   // commit flag: true once the response.created/in_progress skeleton has left,
@@ -932,6 +939,12 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
         // instead of a hardcoded 0.
         let totalReasoningTokens = 0;
         let cachedTokens: number | undefined;
+        // 新增：保存上游真实 usage（仅当上游确实下发了非 estimated 的数值时覆盖
+        // 本地估算）。这三个字段与 cachedTokens 独立——cachedTokens 的赋值语义
+        // （缓存亲和记账用）保持不变，见下方循环里 extractCacheUsage 的捕获。
+        let upstreamPromptTokens: number | undefined;
+        let upstreamCompletionTokens: number | undefined;
+        let upstreamReasoningTokens: number | undefined;
         // #764: ttfb = first token of ANY kind (content or reasoning), recorded
         // in the pump loop; commit() only backfills streams that never produced
         // one. This path previously logged no ttfb at all, so Analytics showed
@@ -1028,6 +1041,21 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
             const choice0 = chunk.choices?.[0];
             const cacheUsage = extractCacheUsage(chunk);
             if (cacheUsage.read != null) cachedTokens = cacheUsage.read;
+            // 捕获上游真实 token 计数（仅当上游下发了非 estimated 的数值时覆盖
+            // 本地估算；prompt_tokens 部分上游在末 chunk 报 0 或不报，故 >0 防御）。
+            const u = (chunk as any).usage;
+            if (u && typeof u === 'object' && u.estimated !== true) {
+              if (typeof u.prompt_tokens === 'number' && Number.isFinite(u.prompt_tokens) && u.prompt_tokens > 0) {
+                upstreamPromptTokens = u.prompt_tokens;
+              }
+              if (typeof u.completion_tokens === 'number' && Number.isFinite(u.completion_tokens)) {
+                upstreamCompletionTokens = u.completion_tokens;
+              }
+              const rt = u.completion_tokens_details?.reasoning_tokens;
+              if (typeof rt === 'number' && Number.isFinite(rt)) {
+                upstreamReasoningTokens = rt;
+              }
+            }
             if (choice0?.finish_reason) upstreamFinish = choice0.finish_reason;
             const delta = choice0?.delta;
             if (!delta) continue;
@@ -1194,16 +1222,19 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
             finalToolCalls.push({ id: acc.callId, type: 'function', function: { name: acc.name, arguments: repairedArgs } });
           }
 
+          const finalPromptTokens = upstreamPromptTokens ?? estimatedInputTokens;
+          const finalCompletionTokens = upstreamCompletionTokens ?? totalOutputTokens;
           const finalResponse = buildResponseObject({
             id: responseId, model: route.modelId, text: msgText,
-            toolCalls: finalToolCalls, promptTokens: estimatedInputTokens, completionTokens: totalOutputTokens,
-            reasoningTokens: totalReasoningTokens,
+            toolCalls: finalToolCalls, promptTokens: finalPromptTokens, completionTokens: finalCompletionTokens,
+            reasoningTokens: upstreamReasoningTokens ?? totalReasoningTokens,
             cachedTokens,
           });
           sse('response.completed', { response: finalResponse });
           res.end();
 
-          recordUpstreamSuccess(route, estimatedInputTokens + totalOutputTokens);
+          // 记账用上游真实值（给了就用，没给回退估算）。
+          recordUpstreamSuccess(route, finalPromptTokens + finalCompletionTokens);
           if (resolvedChain?.cacheStickinessMode === 'cache' && sessionIdHeader) {
             recordCacheAffinitySuccess({
               sessionKey: sessionIdHeader,
@@ -1312,6 +1343,11 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
       const reasoningTokens = result.usage?.completion_tokens_details?.reasoning_tokens
         ?? Math.ceil(completionReasoningText(result).length / 4);
 
+      // 非流式分支此前漏传 cachedTokens，buildResponseObject 恒写 0。这里从
+      // 上游 usage 提取缓存 read 数（缺字段回退 undefined → 写 0）。
+      const nonStreamCache = extractCacheUsage(result.usage);
+      const nonStreamCachedTokens = nonStreamCache.read != null ? nonStreamCache.read : undefined;
+
       // Empty completion → fail over via the shared loop (see the streaming
       // path); finish_reason 'length' skips the cooldown/penalty.
       if (!text && toolCalls.length === 0) {
@@ -1350,7 +1386,7 @@ const estimatedInputTokens = messageTokens(messages, reqData.model);
       setFallbackHeaders(res, attempt, attemptLog);
       res.json(buildResponseObject({
         id: responseId, model: route.modelId, text, toolCalls,
-        promptTokens, completionTokens, reasoningTokens,
+        promptTokens, completionTokens, reasoningTokens, cachedTokens: nonStreamCachedTokens,
       }));
 
       traceRouteEvent('Responses', {
